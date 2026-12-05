@@ -6,7 +6,7 @@ uses
   System.Classes, System.IOUtils, System.SysUtils, System.Threading,
 
   AutoFree, DUnitX.TestFramework,
-  UModels, URepoCache;
+  UModels, URepoCache, URepoListModel;
 
 type
   [TestFixture]
@@ -31,6 +31,8 @@ type
     procedure Snapshot_RoundTripsUnavailableRootAndFetchMetadata;
     [Test]
     procedure Snapshot_OldVersionWithoutFallbackFieldLoads;
+    [Test]
+    procedure Snapshot_FallbackBehindOnlyStaysOutOfSafePull;
     [Test]
     procedure Snapshot_FailedAnalysisRetainsObservationAndRecovers;
     [Test]
@@ -351,6 +353,42 @@ begin
     Assert.AreEqual('recovered', lRestored.Branch);
     Assert.AreEqual('2026-09-19T03:00:00.000Z', lRestored.LastAnalyzedUtc);
     Assert.IsFalse(lRestored.IsCached);
+  finally
+    TFile.Delete(lPath);
+  end;
+end;
+
+procedure TRepoCacheTests.Snapshot_FallbackBehindOnlyStaysOutOfSafePull;
+const
+  cRoot = 'Z:\Unavailable\Feature';
+var
+  g: TGarbos;
+  lCache, lLoaded: TRepoCache;
+  lModel: TRepoListModel;
+  lPath, lError: string;
+  lStatus: TRepoStatus;
+begin
+  GC(lCache, TRepoCache.Create, g);
+  GC(lLoaded, TRepoCache.Create, g);
+  GC(lModel, TRepoListModel.Create, g);
+  lPath := TPath.GetTempFileName;
+  try
+    lStatus := Default(TRepoStatus);
+    lStatus.RepoRoot := cRoot;
+    lStatus.Branch := 'feature';
+    lStatus.Upstream := 'origin/main';
+    lStatus.UpstreamIsFallback := True;
+    lStatus.HasOrigin := True;
+    lStatus.CanCompare := True;
+    lStatus.Behind := 1;
+    lCache.StoreStatus(lStatus, '2026-09-19T12:34:56Z');
+    Assert.IsTrue(lCache.SaveToFile(lPath, 3600, lError), lError);
+    Assert.IsTrue(lLoaded.LoadFromFile(lPath, lError), lError);
+    Assert.IsTrue(lLoaded.TryGetStatus(cRoot, lStatus));
+    lModel.AddOrUpdate(lStatus, 'Feature');
+    Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfBehindOnly));
+    Assert.AreEqual(0, lModel.FilterCount(TRepoListFilter.rlfReadyToPull));
+    Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfAttention));
   finally
     TFile.Delete(lPath);
   end;

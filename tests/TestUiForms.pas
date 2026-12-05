@@ -142,6 +142,7 @@ type
     [TestCase('Ahead', '2')]
     [TestCase('Diverged', '3')]
     [TestCase('No upstream', '4')]
+    [TestCase('Behind with relative parent and age', '5')]
     procedure RepositoryBadgeAndName_Agree(const aMode: Integer);
     [TestCase('Confirm', '0')]
     [TestCase('Cancel', '1')]
@@ -687,12 +688,21 @@ begin
         lExpectedBadges := '[Branch: main][Diverged: 2 ahead, 1 behind]';
         lExpectedName := 'RepoPulse. Diverged: 2 ahead, 1 behind. Branch: main. In MaxLogic';
       end;
+    4:
+      begin
+        lItem.Status.Branch := 'feature';
+        lItem.Status.UpstreamIsFallback := True;
+        lExpectedBadges := '[Branch: feature][No upstream]';
+        lExpectedName := 'RepoPulse. No upstream. Branch: feature. In MaxLogic';
+      end;
   else
     begin
-      lItem.Status.Branch := 'feature';
-      lItem.Status.UpstreamIsFallback := True;
-      lExpectedBadges := '[Branch: feature][No upstream]';
-      lExpectedName := 'RepoPulse. No upstream. Branch: feature. In MaxLogic';
+      lItem.Status.RepoRoot := 'C:\3rdParty\AI-Related\awesome-agent-skills';
+      lItem.Status.Behind := 1;
+      lItem.Status.LastAnalyzedUtc := DateToISO8601(TTimeZone.Local.ToUniversalTime(
+        Now - EncodeTime(0, 3, 15, 0)), True);
+      lExpectedBadges := '[Branch: main][Behind: 1]';
+      lExpectedName := 'awesome-agent-skills. Behind: 1. Branch: main. In 3rdParty/AI-Related. Last analyzed 3 minutes ago';
     end;
   end;
   lBadges := '';
@@ -736,6 +746,9 @@ begin
   TFile.WriteAllText(TAppSettings.GetSettingsFilePath, '[Scan]' + sLineBreak + 'StatusFilterIndex=8');
   lSettings.Load;
   Assert.AreEqual(Ord(TRepoFilter.rfDirty), lSettings.StatusFilterIndex);
+  GC(lForm, TTestMainForm.Create(nil), g);
+  Assert.AreEqual(Ord(TRepoFilter.rfDirty), lForm.cboStatusFilter.ItemIndex);
+  g.Clear;
   TFile.WriteAllText(TAppSettings.GetSettingsFilePath, '[Scan]' + sLineBreak);
   GC(lForm, TTestMainForm.Create(nil), g);
   Assert.AreEqual(Ord(TRepoFilter.rfAll), lForm.cboStatusFilter.ItemIndex);
@@ -826,6 +839,8 @@ begin
     Assert.AreEqual('&Exclusions (1)...', lForm.btnExclusions.Caption);
     lForm.cboTargetName.Text := 'missing';
     lForm.cboTargetName.OnChange(lForm.cboTargetName);
+    lForm.cboStatusFilter.ItemIndex := Ord(TRepoFilter.rfDirty);
+    lForm.cboStatusFilterChange(nil);
     Assert.IsTrue(Pos('No repositories match', lForm.stsMain.SimpleText) > 0);
     lButton := lForm.FindComponent('btnClearFilters') as TButton;
     Assert.IsNotNull(lButton, 'The empty state must offer a clear-filters action');
