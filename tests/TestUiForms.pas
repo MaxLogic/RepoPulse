@@ -1766,14 +1766,14 @@ begin
   lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
   Assert.IsFalse(lText.ToLowerInvariant.Contains(lRoot.ToLowerInvariant),
     'Automatic row speech should not delay status behind the absolute repository path');
-  Assert.Contains(lText, 'Alpha');
+  Assert.IsTrue(lText.StartsWith('Alpha. '), lText);
   if aCached then
   begin
     Assert.Contains(lText, 'ago');
     Assert.IsFalse(lText.Contains('T12:34:56Z'));
     Assert.IsFalse(lText.Contains('[cached]'));
   end else
-    Assert.Contains(lText, 'Not analyzed');
+    Assert.AreEqual('Alpha. Not analyzed. In RepoPulseFixture', lText);
 end;
 
 procedure TUiFormTests.RepositoryAccessibilityText_UsesRelativeAge(const aMode: Integer);
@@ -2222,9 +2222,8 @@ begin
 
     lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
 
-    Assert.Contains(lText, 'Pull failed');
-    Assert.Contains(lText, 'Push failed');
-    Assert.Contains(lText, 'Scan failed');
+    Assert.IsTrue(lText.StartsWith('Failed Repo. Pull failed. Push failed. Scan failed. In Repositories'), lText);
+    Assert.IsFalse(lText.Contains('Branch:'));
   finally
     lForm.Free;
   end;

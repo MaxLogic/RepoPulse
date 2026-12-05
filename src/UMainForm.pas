@@ -284,6 +284,8 @@ resourcestring
   rsCacheTtl = 'Refresh Interval';
   rsDebugLog = 'Debug log';
   rsDebugLogPath = 'Debug log path';
+  rsRowClean = 'Clean';
+  rsRowParent = 'In %s';
   rsFilterAttention = 'Needs attention';
   rsFilterOperationFailed = 'Operation failed';
   rsFilterScanFailed = 'Scan failed';
@@ -1430,17 +1432,39 @@ end;
 function TfrmMain.BuildRepoAccessibilityText(const aItem: TRepoListItem): string;
 var
   lBadge: TRepoBadge;
-  lObservation: string;
+  lObservation, lBranch, lParent: string;
+  lHasProblem: Boolean;
+  lSlash: Integer;
 begin
-  Result := aItem.DisplayPath;
+  Result := ExtractFileName(ExcludeTrailingPathDelimiter(aItem.RepoRoot));
+  if Result = '' then
+    Result := aItem.DisplayPath;
+  lBranch := '';
+  lHasProblem := False;
+  for lBadge in BuildRepoBadges(aItem) do
+  begin
+    if lBadge.IsBranch then
+      lBranch := lBadge.Caption
+    else if lBadge.Alert or (aItem.State = TRepoListItemState.rlisWaiting) then
+    begin
+      Result := Result + '. ' + lBadge.Caption;
+      lHasProblem := True;
+    end;
+  end;
+  if not lHasProblem then
+    Result := Result + '. ' + rsRowClean;
+  if lBranch <> '' then
+    Result := Result + '. ' + lBranch;
+  lParent := aItem.DisplayPath.Replace('\', '/');
+  lSlash := lParent.LastIndexOf('/');
+  if lSlash > 0 then
+    Result := Result + '. ' + Format(rsRowParent, [lParent.Substring(0, lSlash)]);
   if aItem.State = TRepoListItemState.rlisReady then
   begin
     lObservation := BuildObservationText(aItem.Status);
     if lObservation <> '' then
       Result := Result + '. ' + lObservation;
   end;
-  for lBadge in BuildRepoBadges(aItem) do
-    Result := Result + '. ' + lBadge.Caption;
 end;
 
 procedure TfrmMain.GetRepoActionRects(const aItem: TRepoListItem; const aCellRect: TRect;

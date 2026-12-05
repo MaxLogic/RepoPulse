@@ -12,6 +12,7 @@ type
   TRepoBadge = record
     Caption: string;
     Alert: Boolean;
+    IsBranch: Boolean;
   end;
 
   TBadgeColors = record
@@ -211,12 +212,14 @@ begin
     Result := aBadge.Caption;
 end;
 
-procedure AddBadge(const aBadges: TList<TRepoBadge>; const aCaption: string; const aAlert: Boolean);
+procedure AddBadge(const aBadges: TList<TRepoBadge>; const aCaption: string; const aAlert: Boolean;
+  const aIsBranch: Boolean = False);
 var
   lBadge: TRepoBadge;
 begin
   lBadge.Caption := aCaption;
   lBadge.Alert := aAlert;
+  lBadge.IsBranch := aIsBranch;
   aBadges.Add(lBadge);
 end;
 
@@ -270,7 +273,7 @@ begin
       AddBadge(lBadges, rsBadgeScanFailed, True)
     else
     begin
-      AddBadge(lBadges, Format(rsBadgeBranch, [aItem.Status.Branch]), False);
+      AddBadge(lBadges, Format(rsBadgeBranch, [aItem.Status.Branch]), False, True);
       AddSyncBadges(lBadges, aItem.Status);
       if aItem.Status.IsDirty then
         AddBadge(lBadges, BuildDirtyBadge(aItem.Status.DirtySummary), True);
