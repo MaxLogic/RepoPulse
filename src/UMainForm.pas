@@ -213,6 +213,7 @@ type
     function ResolveIgnoreDirsPath: string;
     function GetRelativeRepoPath(const aRepoRoot: string): string;
     procedure UpdateStatusFilterItems;
+    procedure UpdateExclusionsCaption;
     procedure StartScan;
     function CreateDiscoveryRequest: TRepositoryOperationRequest;
     procedure StartAnalysis(const aRoots: TArray<string>);
@@ -272,7 +273,9 @@ uses
 {$R *.dfm}
 
 resourcestring
-  rsNoMatchingRepositories = 'No repositories match the current filters. Clear filters or change folder selection.';
+  rsNoMatchingRepositories = 'No repositories match the current filters. Clear search and status filters, change folder selection, or open Exclusions.';
+  rsExclusions = '&Exclusions...';
+  rsExclusionsCount = '&Exclusions (%d)...';
   rsVisibleRepositoryCount = 'Showing %d of %d known repositories.';
   rsFormCaption = 'RepoPulse - Scan Git Repos';
   rsSettingsHeader = 'Settings';
@@ -532,6 +535,7 @@ begin
   fRepoListModel.SetFilter(TRepoListFilter(Ord(fStatusFilter)));
   fRepoListModel.SetSearchQuery(cboTargetName.Text);
   fRepoListModel.SetExclusions(fSettings.RepositoryExclusions);
+  UpdateExclusionsCaption;
   SetScanningState(False);
   BulkAnimation.Animation.Loop := False;
   BulkAnimation.Animation.Enabled := False;
@@ -876,11 +880,20 @@ begin
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fSettings.RepositoryExclusions := Copy(aPatterns);
+  UpdateExclusionsCaption;
   fRepoListModel.SetExclusions(aPatterns);
   RefreshRepoTree(lSelectedRoot);
   UpdateBulkActionButtons;
   UpdateStatusFilterItems;
   UpdateSearchFilterCaption(fRepoListModel.VisibleCount, fRepoListModel.Count, True);
+end;
+
+procedure TfrmMain.UpdateExclusionsCaption;
+begin
+  if Length(fSettings.RepositoryExclusions) = 0 then
+    btnExclusions.Caption := rsExclusions
+  else
+    btnExclusions.Caption := Format(rsExclusionsCount, [Length(fSettings.RepositoryExclusions)]);
 end;
 
 procedure TfrmMain.btnExclusionsClick(Sender: TObject);
@@ -909,8 +922,9 @@ begin
   cboStatusFilter.ItemIndex := Ord(fStatusFilter);
   fRepoListModel.SetFilter(TRepoListFilter.rlfAll);
   fSettings.StatusFilterIndex := Ord(fStatusFilter);
-  ApplyRepositoryExclusions([]);
   RefreshRepoTree(lSelectedRoot);
+  UpdateBulkActionButtons;
+  UpdateStatusFilterItems;
 end;
 
 procedure TfrmMain.UpdateStatusFilterItems;

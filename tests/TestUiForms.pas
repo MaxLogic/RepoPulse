@@ -573,13 +573,16 @@ begin
   try
     lForm.AddRepoForTest('C:\RepoPulseFixture\Alpha');
     lForm.ApplyExclusionsForTest(['Alpha']);
+    Assert.AreEqual('&Exclusions (1)...', lForm.btnExclusions.Caption);
     lForm.cboTargetName.Text := 'missing';
     lForm.cboTargetName.OnChange(lForm.cboTargetName);
     Assert.IsTrue(Pos('No repositories match', lForm.stsMain.SimpleText) > 0);
     lButton := lForm.FindComponent('btnClearFilters') as TButton;
     Assert.IsNotNull(lButton, 'The empty state must offer a clear-filters action');
     lButton.Click;
-    Assert.AreEqual(Cardinal(1), lForm.RepoTree.RootNodeCount);
+    Assert.AreEqual(Cardinal(0), lForm.RepoTree.RootNodeCount);
+    Assert.Contains(lForm.stsMain.SimpleText, 'Exclusions');
+    Assert.AreEqual('&Exclusions (1)...', lForm.btnExclusions.Caption);
     Assert.AreEqual('', string(lForm.cboTargetName.Text));
     Assert.AreEqual(Integer(Ord(TRepoFilter.rfAll)), lForm.cboStatusFilter.ItemIndex);
     lForm.AddRepoForTest('C:\RepoPulseFixture\Beta');

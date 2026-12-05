@@ -2252,7 +2252,7 @@ object frmMain: TfrmMain
       Margins.Bottom = 0
       Align = alRight
       Caption = 'Clear fil&ters'
-      Hint = 'Clear search, status and repository exclusions; keep folder selections.'
+      Hint = 'Clear search and status filters. Open Exclusions to change hidden repositories.'
       ShowHint = True
       TabOrder = 1
       OnClick = btnClearFiltersClick
