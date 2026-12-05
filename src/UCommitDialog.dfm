@@ -21,6 +21,7 @@ object frmCommitDialog: TfrmCommitDialog
   Padding.Bottom = 16
   Position = poOwnerFormCenter
   Scaled = True
+  OnCloseQuery = FormCloseQuery
   OnKeyDown = FormKeyDown
   TextHeight = 17
   object pnlRepository: TPanel
