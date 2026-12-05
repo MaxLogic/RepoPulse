@@ -58,6 +58,7 @@ type
     fOnDiscoverHere: TFolderDiscoverHereEvent;
     fDiscoveryEnabled: Boolean;
     fPopupPath: string;
+    fPopupCopyPath: string;
     fRules: TArray<TFolderSelectionRule>;
     fRestorePaths: TArray<string>;
     fRestoreIndex: Integer;
@@ -82,7 +83,9 @@ type
     function GetPendingEnumerationCount: Integer;
     function FindNode(const aPath: string): TTreeNode;
     function NodePath(const aNode: TTreeNode): string;
-    function NodeCaption(const aNode: TTreeNode): string;
+    function NodeDisplayPath(const aNode: TTreeNode): string;
+    function NodeCaption(const aNode: TTreeNode): string; overload;
+    function NodeCaption(const aNode: TTreeNode; const aState: TFolderSelectionState): string; overload;
     procedure RequestChildren(const aPath: string);
     procedure CancelEnumeration;
   public
@@ -117,6 +120,7 @@ type
 
   TFolderNodeData = class
     Path: string;
+    DisplayPath: string;
     Loaded, Reparse: Boolean;
   end;
 
@@ -202,6 +206,20 @@ begin
   end;
 end;
 
+function NormalizeDisplayPath(const aPath: string): string;
+var
+  lRoot: string;
+begin
+  if Trim(aPath) = '' then
+    Exit('');
+  Result := TPath.GetFullPath(aPath.Replace('/', '\'));
+  lRoot := TPath.GetPathRoot(Result);
+  while (Length(Result) > Length(lRoot)) and (Result[Length(Result)] = '\') do
+    Delete(Result, Length(Result), 1);
+  if ExcludeTrailingPathDelimiter(Result) = ExcludeTrailingPathDelimiter(lRoot) then
+    Result := IncludeTrailingPathDelimiter(lRoot);
+end;
+
 procedure CopyTextToClipboard(const aText: string);
 var
   lStopwatch: TStopwatch;
@@ -238,6 +256,7 @@ var
 begin
   aHandled := True;
   fPopupPath := '';
+  fPopupCopyPath := '';
   DiscoverHereItem.Enabled := False;
   CopyPathItem.Enabled := False;
   if (aMousePos.X = -1) and (aMousePos.Y = -1) then
@@ -254,8 +273,9 @@ begin
   if not Assigned(lNode) then
     Exit;
   fPopupPath := NodePath(lNode);
+  fPopupCopyPath := NodeDisplayPath(lNode);
   DiscoverHereItem.Enabled := fDiscoveryEnabled and (fPopupPath <> '') and Assigned(fOnDiscoverHere);
-  CopyPathItem.Enabled := fPopupPath <> '';
+  CopyPathItem.Enabled := fPopupCopyPath <> '';
   FolderPopup.PopupComponent := FolderTree;
   try
     FolderPopup.Popup(lPoint.X, lPoint.Y);
@@ -268,6 +288,7 @@ begin
         DispatchMessage(lMessage);
   finally
     fPopupPath := '';
+    fPopupCopyPath := '';
     DiscoverHereItem.Enabled := False;
     CopyPathItem.Enabled := False;
   end;
@@ -286,7 +307,7 @@ procedure TFolderTreeFrame.CopyPathItemClick(aSender: TObject);
 var
   lPath: string;
 begin
-  lPath := fPopupPath;
+  lPath := fPopupCopyPath;
   if lPath <> '' then
     CopyTextToClipboard(lPath);
 end;
@@ -491,7 +512,7 @@ end;
 
 function TFolderTreeFrame.EnsureNode(const aPath: string): TTreeNode;
 var
-  lPath, lRoot, lParentPath: string;
+  lPath, lDisplayPath, lRoot, lParentPath, lParentDisplayPath, lName: string;
   lParent: TTreeNode;
   lData: TFolderNodeData;
 begin
@@ -499,20 +520,41 @@ begin
   lPath := NormalizeSelectionPath(aPath);
   if lPath = '' then
     Exit(nil);
-  if fNodes.TryGetValue(lPath, Result) then
-    Exit;
+  lDisplayPath := NormalizeDisplayPath(aPath);
   lRoot := NormalizeSelectionPath(TPath.GetPathRoot(lPath));
   lParent := nil;
   if lPath <> lRoot then
   begin
     lParentPath := ExtractFileDir(lPath);
     if (lParentPath <> '') and (lParentPath <> lPath) then
-      lParent := EnsureNode(lParentPath);
+    begin
+      lParentDisplayPath := ExtractFileDir(lDisplayPath);
+      if lParentDisplayPath = '' then
+        lParentDisplayPath := lParentPath;
+      lParent := EnsureNode(lParentDisplayPath);
+      if Assigned(lParent) and (NodeDisplayPath(lParent) <> NodePath(lParent)) then
+      begin
+        lName := ExtractFileName(ExcludeTrailingPathDelimiter(lDisplayPath));
+        if lName <> '' then
+          lDisplayPath := IncludeTrailingPathDelimiter(NodeDisplayPath(lParent)) + lName;
+      end;
+    end;
+  end;
+  if fNodes.TryGetValue(lPath, Result) then
+  begin
+    if Assigned(Result.Data) then
+    begin
+      lData := TFolderNodeData(Result.Data);
+      if (lDisplayPath <> '') and ((lData.DisplayPath = lData.Path) or (lDisplayPath <> lPath)) then
+        lData.DisplayPath := lDisplayPath;
+    end;
+    Exit;
   end;
   lData := TFolderNodeData.Create;
   lData.Path := lPath;
+  lData.DisplayPath := lDisplayPath;
   try
-    Result := FolderTree.Items.AddChildObject(lParent, lPath, lData);
+    Result := FolderTree.Items.AddChildObject(lParent, lDisplayPath, lData);
   except
     lData.Free;
     raise;
@@ -535,11 +577,28 @@ begin
     Result := TFolderNodeData(aNode.Data).Path;
 end;
 
+function TFolderTreeFrame.NodeDisplayPath(const aNode: TTreeNode): string;
+begin
+  Result := '';
+  if Assigned(aNode) and Assigned(aNode.Data) then
+  begin
+    Result := TFolderNodeData(aNode.Data).DisplayPath;
+    if Result = '' then
+      Result := TFolderNodeData(aNode.Data).Path;
+  end;
+end;
+
 function TFolderTreeFrame.NodeCaption(const aNode: TTreeNode): string;
+begin
+  Result := NodeCaption(aNode, GetFolderSelectionState(NodePath(aNode), fRules));
+end;
+
+function TFolderTreeFrame.NodeCaption(const aNode: TTreeNode;
+  const aState: TFolderSelectionState): string;
 var
   lPath, lName, lStateText: string;
 begin
-  lPath := NodePath(aNode);
+  lPath := NodeDisplayPath(aNode);
   if lPath = '' then
     Exit('');
   if Assigned(aNode.Parent) then
@@ -549,7 +608,7 @@ begin
       lName := lPath;
   end else
     lName := lPath;
-  case GetFolderSelectionState(lPath, fRules) of
+  case aState of
     TFolderSelectionState.fssChecked:
       lStateText := rsFolderChecked;
     TFolderSelectionState.fssMixed:
@@ -581,7 +640,7 @@ begin
         lNode.CheckState := TNodeCheckState.ncsUnchecked;
       end;
       // Native check-state exposure still requires T-044 live proof; text preserves meaning.
-      lNode.Text := NodeCaption(lNode);
+      lNode.Text := NodeCaption(lNode, lState);
     end;
   finally
     fUpdating := lUpdating;
@@ -617,7 +676,7 @@ begin
   end else if (aKey = Ord('C')) and (aShift = [ssCtrl]) then
   begin
     aKey := 0;
-    lPath := NodePath(FolderTree.Selected);
+    lPath := NodeDisplayPath(FolderTree.Selected);
     if lPath <> '' then
       CopyTextToClipboard(lPath);
   end;
