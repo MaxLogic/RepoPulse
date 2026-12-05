@@ -44,13 +44,24 @@ type
     Summary: string;
   end;
 
+  TGitCommitState = (gcsModified, gcsAdded, gcsDeleted, gcsRenamed, gcsUntracked, gcsConflicted);
+
+  TGitCommitChange = record
+    Path: string;
+    OriginalPath: string;
+    State: TGitCommitState;
+  end;
+
   TGitClient = class
   private
     function BuildCommandLine(const aExe: string; const aArgs: TArray<string>): string;
     function QuoteArg(const aArg: string): string;
     function TryReadAvailableFromPipe(const aPipe: THandle; out aBytes: TBytes; out aDidRead: Boolean; out aError: string): Boolean;
     function TryRunProcess(const aCommandLine: string; const aWorkDir: string;
-      const aTimeoutMs: Cardinal; out aExitCode: Cardinal; out aOutput: TBytes; out aError: string): Boolean;
+      const aTimeoutMs: Cardinal; out aExitCode: Cardinal; out aOutput: TBytes; out aError: string;
+      const aIndexFile: string = ''): Boolean;
+    function TryRunGitWithIndex(const aRepo: string; const aArgs: TArray<string>; out aResult: TGitResult;
+      out aError: string; aTimeoutMs: Cardinal; const aIndexFile: string): Boolean;
     function GetWriteAccessInfo(const aPath: string): TWriteAccessInfo;
     function TryGetDetachedPullTarget(const aRepoRoot: string; out aRemote,
       aBranch, aError: string): Boolean;
@@ -78,6 +89,10 @@ type
       out aError: string): Boolean;
     function TryPull(const aRepoRoot: string; out aError: string): Boolean;
     function TryPush(const aRepoRoot: string; out aError: string): Boolean;
+    function TryGetCommitChanges(const aRepoRoot: string; aLimit: Integer;
+      out aChanges: TArray<TGitCommitChange>; out aTotal: Integer; out aError: string): Boolean;
+    function TryCommitSelected(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
+      out aError: string): Boolean;
     function TryCommit(const aRepoRoot: string; const aMessage: string; out aError: string): Boolean;
     function TryFixSubmoduleFastForwardToMain(const aRepoRoot: string; const aMainRef: string;
       out aError: string): Boolean;
@@ -251,6 +266,8 @@ begin
   lAvail := 0;
   if not PeekNamedPipe(aPipe, nil, 0, nil, @lAvail, nil) then
   begin
+    if GetLastError = ERROR_BROKEN_PIPE then
+      Exit(True);
     aError := SysErrorMessage(GetLastError);
     Exit(False);
   end;
@@ -274,7 +291,8 @@ begin
 end;
 
 function TGitClient.TryRunProcess(const aCommandLine: string; const aWorkDir: string;
-  const aTimeoutMs: Cardinal; out aExitCode: Cardinal; out aOutput: TBytes; out aError: string): Boolean;
+  const aTimeoutMs: Cardinal; out aExitCode: Cardinal; out aOutput: TBytes; out aError: string;
+  const aIndexFile: string): Boolean;
 var
   lSecAttr: TSecurityAttributes;
   lRead: THandle;
@@ -292,6 +310,7 @@ var
   lOut: TBytesStream;
   lNullIn: THandle;
   lNullErr: string;
+  lOverrides: TArray<TEnvOverride>;
   lEnvBlock: string;
   lEnvPtr: Pointer;
   lEffectiveTimeout: Cardinal;
@@ -341,11 +360,14 @@ begin
   lCmd := aCommandLine;
   UniqueString(lCmd);
 
-  lEnvBlock := BuildEnvBlock([
+  lOverrides := [
     TEnvOverride.Create('GIT_TERMINAL_PROMPT', '0'),
     TEnvOverride.Create('GCM_INTERACTIVE', 'Never'),
     TEnvOverride.Create('GIT_OPTIONAL_LOCKS', '0')
-  ]);
+  ];
+  if aIndexFile <> '' then
+    lOverrides := lOverrides + [TEnvOverride.Create('GIT_INDEX_FILE', aIndexFile)];
+  lEnvBlock := BuildEnvBlock(lOverrides);
   lEnvPtr := PWideChar(lEnvBlock);
 
   if not CreateProcessW(nil, PWideChar(lCmd), nil, nil, True, CREATE_NO_WINDOW or CREATE_UNICODE_ENVIRONMENT,
@@ -373,7 +395,7 @@ begin
       end;
       if lDidRead and (Length(lChunk) > 0) then
         lOut.WriteBuffer(lChunk[0], Length(lChunk));
-    until not lDidRead;
+    until not lDidRead or (lSw.ElapsedMilliseconds >= lEffectiveTimeout);
 
     if aError <> '' then
       Break;
@@ -387,7 +409,8 @@ begin
     end;
   until lWait <> WAIT_TIMEOUT;
 
-  repeat
+  while not lTimedOut do
+  begin
     if not TryReadAvailableFromPipe(lRead, lChunk, lDidRead, lPipeError) then
     begin
       if aError = '' then
@@ -398,9 +421,10 @@ begin
       end;
       Break;
     end;
-    if lDidRead and (Length(lChunk) > 0) then
-      lOut.WriteBuffer(lChunk[0], Length(lChunk));
-  until not lDidRead;
+    if not lDidRead then
+      Break;
+    lOut.WriteBuffer(lChunk[0], Length(lChunk));
+  end;
 
   if GetExitCodeProcess(lProcInfo.hProcess, lExit) then
     aExitCode := lExit;
@@ -420,11 +444,17 @@ begin
   aOutput := lOut.Bytes;
   SetLength(aOutput, lOut.Size);
 
-  Result := not lTimedOut;
+  Result := not lTimedOut and (aError = '');
 end;
 
 function TGitClient.TryRunGit(const aRepo: string; const aArgs: TArray<string>; out aResult: TGitResult;
   out aError: string; const aTimeoutMs: Cardinal): Boolean;
+begin
+  Result := TryRunGitWithIndex(aRepo, aArgs, aResult, aError, aTimeoutMs, '');
+end;
+
+function TGitClient.TryRunGitWithIndex(const aRepo: string; const aArgs: TArray<string>;
+  out aResult: TGitResult; out aError: string; aTimeoutMs: Cardinal; const aIndexFile: string): Boolean;
 var
   lCmd: string;
   lBytes: TBytes;
@@ -435,7 +465,7 @@ begin
   aError := '';
 
   lCmd := BuildCommandLine(cGitExe, aArgs);
-  if not TryRunProcess(lCmd, aRepo, aTimeoutMs, lExit, lBytes, aError) then
+  if not TryRunProcess(lCmd, aRepo, aTimeoutMs, lExit, lBytes, aError, aIndexFile) then
     Exit(False);
 
   aResult.ExitCode := lExit;
@@ -1005,6 +1035,271 @@ begin
     aError := lRes.OutputText.Trim;
 end;
 
+function TGitClient.TryGetCommitChanges(const aRepoRoot: string; aLimit: Integer;
+  out aChanges: TArray<TGitCommitChange>; out aTotal: Integer; out aError: string): Boolean;
+const
+  cStatusTimeoutMs = 5000;
+var
+  lRes: TGitResult;
+  lChanges: TList<TGitCommitChange>;
+  lChange: TGitCommitChange;
+  lOutput: string;
+  lEnd: Integer;
+  i: Integer;
+  x, y: Char;
+begin
+  Result := False;
+  aChanges := [];
+  aTotal := 0;
+  if not TryRunGit(aRepoRoot, ['-c', 'status.renames=true', 'status', '--porcelain=v1', '-z',
+    '--untracked-files=all', '--ignore-submodules=dirty'], lRes, aError, cStatusTimeoutMs) then
+    Exit;
+  if lRes.ExitCode <> 0 then
+  begin
+    aError := lRes.OutputText.Trim;
+    Exit;
+  end;
+
+  lOutput := lRes.OutputText;
+  lChanges := TList<TGitCommitChange>.Create;
+  try
+    i := 1;
+    while i <= Length(lOutput) do
+    begin
+      lEnd := Pos(#0, lOutput, i);
+      if (lEnd < i + 4) or (lOutput[i + 2] <> ' ') then
+      begin
+        aError := 'Git returned an invalid changed-file record.';
+        Exit;
+      end;
+      x := lOutput[i];
+      y := lOutput[i + 1];
+      lChange := Default(TGitCommitChange);
+      if aTotal < aLimit then
+        lChange.Path := Copy(lOutput, i + 3, lEnd - i - 3);
+      i := lEnd + 1;
+      if (x = 'R') or (y = 'R') or (x = 'C') or (y = 'C') then
+      begin
+        lEnd := Pos(#0, lOutput, i);
+        if lEnd <= i then
+        begin
+          aError := 'Git returned a changed-file record without its original path.';
+          Exit;
+        end;
+        if (x = 'R') or (y = 'R') then
+        begin
+          lChange.State := gcsRenamed;
+          if aTotal < aLimit then
+            lChange.OriginalPath := Copy(lOutput, i, lEnd - i);
+        end else begin
+          lChange.State := gcsAdded;
+        end;
+        i := lEnd + 1;
+      end else if (x = '?') and (y = '?') then
+        lChange.State := gcsUntracked
+      else if (x = 'U') or (y = 'U') or ((x = y) and CharInSet(x, ['A', 'D'])) then
+        lChange.State := gcsConflicted
+      else if (x = 'D') or (y = 'D') then
+        lChange.State := gcsDeleted
+      else if (x = 'A') or (y = 'A') then
+        lChange.State := gcsAdded
+      else
+        lChange.State := gcsModified;
+
+      if aTotal < aLimit then
+        lChanges.Add(lChange);
+      Inc(aTotal);
+    end;
+    aChanges := lChanges.ToArray;
+    Result := True;
+  finally
+    lChanges.Free;
+  end;
+end;
+
+function TGitClient.TryCommitSelected(const aRepoRoot, aMessage: string;
+  const aPaths: TArray<string>; out aError: string): Boolean;
+var
+  lRes: TGitResult;
+  lChanges: TArray<TGitCommitChange>;
+  lChange: TGitCommitChange;
+  lRequested, lMatched: TDictionary<string, Byte>;
+  lNewPaths: TList<string>;
+  lPath, lIndexPath, lIndexLock, lPathsFile, lMessageFile: string;
+  lTotal: Integer;
+  lLockHandle: THandle;
+  lIndexWriteTime: TFileTime;
+  lLockStream: THandleStream;
+  lIndexStream: TFileStream;
+  lOwnsLock: Boolean;
+  lHasPath, lHasOriginal: Boolean;
+
+  function Run(const aArgs: TArray<string>; const aIndexFile: string = '';
+    aTimeoutMs: Cardinal = 0): Boolean;
+  begin
+    Result := TryRunGitWithIndex(aRepoRoot, aArgs, lRes, aError, aTimeoutMs, aIndexFile);
+    if Result and (lRes.ExitCode <> 0) then
+    begin
+      aError := lRes.OutputText.Trim;
+      if aError = '' then
+        aError := Format('Git exited with code %d.', [lRes.ExitCode]);
+      Result := False;
+    end;
+  end;
+
+begin
+  Result := False;
+  aError := '';
+  if aMessage.Trim = '' then
+  begin
+    aError := 'Enter a commit message.';
+    Exit;
+  end;
+  if Pos(#0, aMessage) <> 0 then
+  begin
+    aError := 'The commit message contains a NUL character.';
+    Exit;
+  end;
+  if Length(aPaths) = 0 then
+  begin
+    aError := 'Select at least one file to commit.';
+    Exit;
+  end;
+  lRequested := nil;
+  lMatched := nil;
+  lNewPaths := nil;
+  lIndexLock := '';
+  lPathsFile := '';
+  lMessageFile := '';
+  lOwnsLock := False;
+  try
+    try
+      lRequested := TDictionary<string, Byte>.Create(TFastCaseAwareComparer.Ordinal);
+      lMatched := TDictionary<string, Byte>.Create(TFastCaseAwareComparer.Ordinal);
+      lNewPaths := TList<string>.Create;
+      for lPath in aPaths do
+      begin
+        if (lPath = '') or lPath.EndsWith('/') or (Pos(#0, lPath) <> 0) then
+        begin
+          aError := 'Select individual Git file paths to commit.';
+          Exit;
+        end;
+        lRequested.AddOrSetValue(lPath, 0);
+      end;
+
+      if not Run(['rev-parse', '--path-format=absolute', '--git-path', 'index']) then
+        Exit;
+      lIndexPath := lRes.OutputText.TrimRight;
+      lIndexLock := lIndexPath + '.lock';
+
+      // Git already uses index.lock to exclude concurrent index writers. Use
+      // that path as the alternate index so a failure leaves the real index
+      // intact and a successful partial commit can publish it atomically.
+      lLockHandle := CreateFileW(PWideChar(lIndexLock), GENERIC_WRITE, 0, nil,
+        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
+      if lLockHandle = INVALID_HANDLE_VALUE then
+      begin
+        aError := 'Cannot lock the Git index. ' + SysErrorMessage(GetLastError);
+        Exit;
+      end;
+      lOwnsLock := True;
+      try
+        if TFile.Exists(lIndexPath) then
+        begin
+          lLockStream := THandleStream.Create(lLockHandle);
+          try
+            lIndexStream := TFileStream.Create(lIndexPath, fmOpenRead or fmShareDenyWrite);
+            try
+              // Git uses the index mtime to detect worktree edits that
+              // share a timestamp with a newly cached entry.
+              if not GetFileTime(lIndexStream.Handle, nil, nil, @lIndexWriteTime) then
+                RaiseLastOSError;
+              lLockStream.CopyFrom(lIndexStream, 0);
+              if not SetFileTime(lLockHandle, nil, nil, @lIndexWriteTime) then
+                RaiseLastOSError;
+            finally
+              lIndexStream.Free;
+            end;
+          finally
+            lLockStream.Free;
+          end;
+        end;
+      finally
+        CloseHandle(lLockHandle);
+      end;
+
+      // Validate exact changed file names, not directory pathspecs. A rename
+      // is one choice in the dialog and must include its old and new names.
+      if not TryGetCommitChanges(aRepoRoot, MaxInt, lChanges, lTotal, aError) then
+        Exit;
+      for lChange in lChanges do
+      begin
+        lHasPath := lRequested.ContainsKey(lChange.Path);
+        lHasOriginal := (lChange.OriginalPath <> '') and lRequested.ContainsKey(lChange.OriginalPath);
+        if (lChange.OriginalPath <> '') and (lHasPath <> lHasOriginal) then
+        begin
+          aError := 'Select both paths of the renamed file ' + lChange.Path + '.';
+          Exit;
+        end;
+        if (lHasPath and not lMatched.TryAdd(lChange.Path, 0)) or
+          (lHasOriginal and not lMatched.TryAdd(lChange.OriginalPath, 0)) then
+        begin
+          aError := 'The selected path has more than one Git change: ' + lChange.Path;
+          Exit;
+        end;
+        if lHasPath and (lChange.State = gcsUntracked) then
+          lNewPaths.Add(lChange.Path);
+      end;
+      for lPath in lRequested.Keys do
+        if not lMatched.ContainsKey(lPath) then
+        begin
+          aError := 'The selected path is no longer a changed file: ' + lPath;
+          Exit;
+        end;
+
+      if not TFile.Exists(lIndexPath) then
+        if not Run(['read-tree', '--empty'], lIndexLock) then
+          Exit;
+      lPathsFile := TPath.GetTempFileName;
+      lMessageFile := TPath.GetTempFileName;
+      // --only excludes other staged changes. Intent-to-add is needed only
+      // for untracked files. A rename's removed source may exist only in HEAD.
+      if lNewPaths.Count > 0 then
+      begin
+        TFile.WriteAllBytes(lPathsFile, TEncoding.UTF8.GetBytes(string.Join(#0, lNewPaths.ToArray) + #0));
+        if not Run(['--literal-pathspecs', 'add', '--intent-to-add',
+          '--pathspec-from-file=' + lPathsFile, '--pathspec-file-nul'], lIndexLock) then
+          Exit;
+      end;
+      TFile.WriteAllBytes(lPathsFile, TEncoding.UTF8.GetBytes(string.Join(#0, aPaths) + #0));
+      TFile.WriteAllBytes(lMessageFile, TEncoding.UTF8.GetBytes(aMessage));
+      if not Run(['--literal-pathspecs', '-c', 'i18n.commitEncoding=UTF-8', 'commit', '--only',
+        '--cleanup=verbatim', '--file=' + lMessageFile, '--pathspec-from-file=' + lPathsFile,
+        '--pathspec-file-nul'], lIndexLock, 120000) then
+        Exit;
+
+      Result := True;
+      if MoveFileExW(PWideChar(lIndexLock), PWideChar(lIndexPath), MOVEFILE_REPLACE_EXISTING) then
+        lOwnsLock := False
+      else
+        aError := 'Git created the commit, but could not publish the updated index. ' +
+          SysErrorMessage(GetLastError);
+    except
+      on E: Exception do
+        aError := E.Message;
+    end;
+  finally
+    if lOwnsLock then
+      DeleteFileW(PWideChar(lIndexLock));
+    if lPathsFile <> '' then
+      DeleteFileW(PWideChar(lPathsFile));
+    if lMessageFile <> '' then
+      DeleteFileW(PWideChar(lMessageFile));
+    lNewPaths.Free;
+    lMatched.Free;
+    lRequested.Free;
+  end;
+end;
 function TGitClient.TryCommit(const aRepoRoot: string; const aMessage: string; out aError: string): Boolean;
 var
   lStatusLines: TArray<string>;

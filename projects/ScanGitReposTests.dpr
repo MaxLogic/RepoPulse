@@ -11,6 +11,8 @@ uses
   TestAppSettings in '..\tests\TestAppSettings.pas',
   TestBoundedParallel in '..\tests\TestBoundedParallel.pas',
   TestBulkActionResults in '..\tests\TestBulkActionResults.pas',
+  TestCommitDialog in '..\tests\TestCommitDialog.pas',
+  UCommitDialog in '..\src\UCommitDialog.pas' {frmCommitDialog},
   TestGitParsing in '..\tests\TestGitParsing.pas',
   TestFolderSelection in '..\tests\TestFolderSelection.pas',
   TestFolderTreeFrame in '..\tests\TestFolderTreeFrame.pas',

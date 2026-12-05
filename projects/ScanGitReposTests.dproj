@@ -199,6 +199,11 @@
             <MainSource>MainSource</MainSource>
         </DelphiCompile>
         <DCCReference Include="..\tests\TestAppSettings.pas"/>
+        <DCCReference Include="..\tests\TestCommitDialog.pas"/>
+        <DCCReference Include="..\src\UCommitDialog.pas">
+            <Form>frmCommitDialog</Form>
+            <FormType>dfm</FormType>
+        </DCCReference>
         <DCCReference Include="..\tests\TestGitParsing.pas"/>
         <DCCReference Include="..\tests\TestIgnoreRules.pas"/>
         <DCCReference Include="..\tests\TestPathUtils.pas"/>
