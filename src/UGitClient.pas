@@ -1190,7 +1190,7 @@ begin
   end;
   if Length(aPaths) = 0 then
   begin
-    aError := 'Select at least one file to commit.';
+    aError := 'Check at least one file.';
     Exit;
   end;
   lRequested := nil;
