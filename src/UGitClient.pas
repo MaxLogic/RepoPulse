@@ -52,6 +52,19 @@ type
     State: TGitCommitState;
   end;
 
+  // The repository facts that a Realign confirmation states and the verified Realign checks again.
+  TRealignState = record
+    TargetRef: string;
+    BranchName: string;
+    TargetCommit: string;
+    HeadRef: string;
+    HeadCommit: string;
+    LocalBranchCommit: string;
+    TrackedChanges: string;
+    DiscardedCommits: Integer;
+    function Matches(const aOther: TRealignState): Boolean;
+  end;
+
   TGitClient = class
   private
     function BuildCommandLine(const aExe: string; const aArgs: TArray<string>): string;
@@ -66,6 +79,15 @@ type
     function TryGetDetachedPullTarget(const aRepoRoot: string; out aRemote,
       aBranch, aError: string): Boolean;
     function ShouldRetryFetch(const aOutput: string): Boolean;
+    function TryRunRealignStep(const aRepoRoot: string; const aArgs: TArray<string>;
+      const aTimeoutMs: Cardinal; out aError: string): Boolean;
+    function TryReadRealignRef(const aRepoRoot: string; const aArgs: TArray<string>; out aValue: string;
+      out aError: string): Boolean;
+    function TryCheckUntrackedInTheWay(const aRepoRoot, aTargetCommit: string; out aError: string): Boolean;
+    function TryReadRealignList(const aRepoRoot: string; const aArgs: TArray<string>; out aItems: TArray<string>;
+      out aError: string): Boolean;
+    function TryReadRewrittenPaths(const aRepoRoot, aTargetCommit: string;
+      const aPaths, aReplacedSubmodules: TList<string>; out aError: string): Boolean;
   public
     function TryRunGit(const aRepo: string; const aArgs: TArray<string>; out aResult: TGitResult;
       out aError: string; const aTimeoutMs: Cardinal = 0): Boolean;
@@ -95,6 +117,12 @@ type
       out aError: string): Boolean;
     function TryCommit(const aRepoRoot: string; const aMessage: string; out aError: string): Boolean;
     function TryFixSubmoduleFastForwardToMain(const aRepoRoot: string; const aMainRef: string;
+      out aError: string): Boolean;
+    // Reads local data only; no network access.
+    function TryReadRealignState(const aRepoRoot: string; const aMainRef: string; out aState: TRealignState;
+      out aError: string): Boolean;
+    // Realign that discards nothing beyond aConfirmed: it stops before "reset" when anything differs.
+    function TryRealignConfirmed(const aRepoRoot: string; const aConfirmed: TRealignState;
       out aError: string): Boolean;
     class function ParseStatusPorcelain(const aLines: TArray<string>): TGitStatusParse; static;
     class function ParseAheadBehind(const aLine: string; out aAhead: Integer; out aBehind: Integer): Boolean; static;
@@ -1352,14 +1380,18 @@ begin
     aError := lRes.OutputText.Trim;
 end;
 
-function TGitClient.TryFixSubmoduleFastForwardToMain(const aRepoRoot: string; const aMainRef: string;
-  out aError: string): Boolean;
+resourcestring
+  rsRealignNotConfirmed = 'Realign was not confirmed. Nothing was reset.';
+  rsRealignChanged = 'The repository or %s changed after you confirmed Realign. Nothing was reset. ' +
+    'Analyze the repository and confirm Realign again.';
+  rsRealignUntrackedInTheWay = 'Realign would overwrite the untracked file or folder "%s". Nothing was reset. ' +
+    'Move it, then analyze the repository and confirm Realign again.';
+
+function TryGetRealignBranch(const aMainRef: string; out aBranchName: string; out aError: string): Boolean;
 var
-  lRes: TGitResult;
-  lErr: string;
-  lBranchName: string;
   lSlashPos: Integer;
 begin
+  aBranchName := '';
   aError := '';
   if aMainRef.Trim = '' then
   begin
@@ -1374,12 +1406,272 @@ begin
     Exit(False);
   end;
 
-  lBranchName := aMainRef.Substring(lSlashPos + 1).Trim;
-  if lBranchName = '' then
-  begin
+  aBranchName := aMainRef.Substring(lSlashPos + 1).Trim;
+  Result := aBranchName <> '';
+  if not Result then
     aError := 'target branch is required';
+end;
+
+function TRealignState.Matches(const aOther: TRealignState): Boolean;
+begin
+  Result := (TargetRef = aOther.TargetRef) and (TargetCommit = aOther.TargetCommit) and
+    (HeadRef = aOther.HeadRef) and (HeadCommit = aOther.HeadCommit) and
+    (LocalBranchCommit = aOther.LocalBranchCommit) and (TrackedChanges = aOther.TrackedChanges) and
+    (DiscardedCommits = aOther.DiscardedCommits);
+end;
+
+function TGitClient.TryRunRealignStep(const aRepoRoot: string; const aArgs: TArray<string>;
+  const aTimeoutMs: Cardinal; out aError: string): Boolean;
+var
+  lRes: TGitResult;
+begin
+  if not TryRunGit(aRepoRoot, aArgs, lRes, aError, aTimeoutMs) then
+    Exit(False);
+  Result := lRes.ExitCode = 0;
+  if not Result then
+    aError := lRes.OutputText.Trim;
+end;
+
+function TGitClient.TryReadRealignRef(const aRepoRoot: string; const aArgs: TArray<string>;
+  out aValue: string; out aError: string): Boolean;
+var
+  lRes: TGitResult;
+begin
+  // Exit code 1 of a quiet query means "no such ref": success with an empty value.
+  aValue := '';
+  if not TryRunGit(aRepoRoot, aArgs, lRes, aError, 0) then
+    Exit(False);
+  if (lRes.ExitCode = 0) and (Length(lRes.OutputLines) > 0) then
+    aValue := lRes.OutputLines[0].Trim;
+  Result := lRes.ExitCode in [0, 1];
+  if not Result then
+    aError := lRes.OutputText.Trim;
+end;
+
+function TGitClient.TryReadRealignState(const aRepoRoot: string; const aMainRef: string;
+  out aState: TRealignState; out aError: string): Boolean;
+var
+  lArgs, lLines: TArray<string>;
+  lCount, lLine: string;
+begin
+  aState := Default(TRealignState);
+  if not TryGetRealignBranch(aMainRef, aState.BranchName, aError) then
+    Exit(False);
+  aState.TargetRef := aMainRef;
+  if not TryReadRealignRef(aRepoRoot, ['rev-parse', '--verify', '--quiet',
+    'refs/remotes/' + aMainRef + '^{commit}'], aState.TargetCommit, aError) then
+    Exit(False);
+  if aState.TargetCommit = '' then
+  begin
+    aError := 'target ref does not exist: ' + aMainRef;
     Exit(False);
   end;
+  if not TryReadRealignRef(aRepoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'],
+    aState.HeadCommit, aError) then
+    Exit(False);
+  if aState.HeadCommit = '' then
+  begin
+    aError := 'HEAD has no commit';
+    Exit(False);
+  end;
+  if not TryReadRealignRef(aRepoRoot, ['symbolic-ref', '--quiet', 'HEAD'], aState.HeadRef, aError) then
+    Exit(False);
+  if not TryReadRealignRef(aRepoRoot, ['rev-parse', '--verify', '--quiet',
+    'refs/heads/' + aState.BranchName + '^{commit}'], aState.LocalBranchCommit, aError) then
+    Exit(False);
+
+  if not TryGetStatusPorcelain(aRepoRoot, lLines, aError) then
+    Exit(False);
+  for lLine in lLines do
+  begin
+    if not lLine.StartsWith('??') then
+      aState.TrackedChanges := aState.TrackedChanges + lLine + #10;
+  end;
+
+  // "reset --hard" moves HEAD and "checkout -B" moves the local branch; count what either leaves behind.
+  lArgs := ['rev-list', '--count', aState.HeadCommit];
+  if aState.LocalBranchCommit <> '' then
+    lArgs := lArgs + [aState.LocalBranchCommit];
+  lArgs := lArgs + ['^' + aState.TargetCommit, '--'];
+  if not TryReadRealignRef(aRepoRoot, lArgs, lCount, aError) then
+    Exit(False);
+  Result := TryStrToInt(lCount, aState.DiscardedCommits);
+  if not Result then
+    aError := 'failed to count the local commits';
+end;
+
+function TGitClient.TryReadRealignList(const aRepoRoot: string; const aArgs: TArray<string>;
+  out aItems: TArray<string>; out aError: string): Boolean;
+var
+  lRes: TGitResult;
+begin
+  // For commands run with -z: NUL-separated items.
+  aItems := [];
+  if not TryRunGit(aRepoRoot, aArgs, lRes, aError, 0) then
+    Exit(False);
+  Result := lRes.ExitCode = 0;
+  if Result then
+    aItems := lRes.OutputText.Split([#0], TStringSplitOptions.ExcludeEmpty)
+  else begin
+    aError := lRes.OutputText.Trim;
+  end;
+end;
+
+function TGitClient.TryReadRewrittenPaths(const aRepoRoot, aTargetCommit: string;
+  const aPaths, aReplacedSubmodules: TList<string>; out aError: string): Boolean;
+const
+  cGitLinkMode = '160000';
+var
+  g: TGarbos;
+  lNotInTarget: THashSet<string>;
+  lRaw, lChanged, lMeta: TArray<string>;
+  lPath: string;
+  i: Integer;
+begin
+  // The target paths "reset --hard" can write: those where the index differs from the target, and those
+  // changed in the working tree. Paths equal in all three stay untouched, which bounds the check.
+  if not TryReadRealignList(aRepoRoot, ['diff-index', '--cached', '--raw', '--no-renames', '-z', aTargetCommit,
+    '--'], lRaw, aError) then
+    Exit(False);
+  GC(lNotInTarget, THashSet<string>.Create(TFastCaseAwareComparer.OrdinalIgnoreCase), g);
+  i := 0;
+  while i < Length(lRaw) do
+  begin
+    // ":<target mode> <index mode> <target id> <index id> <status>", then the path.
+    lMeta := lRaw[i].Split([' ']);
+    if (Length(lMeta) <> 5) or (i + 1 >= Length(lRaw)) then
+    begin
+      aError := 'failed to compare the index with the target commit';
+      Exit(False);
+    end;
+    lPath := lRaw[i + 1];
+    if lMeta[4] = 'A' then
+      lNotInTarget.Add(lPath)
+    else begin
+      aPaths.Add(lPath);
+      if (lMeta[1] = cGitLinkMode) and (lMeta[0] <> ':' + cGitLinkMode) then
+        aReplacedSubmodules.Add(lPath);
+    end;
+    Inc(i, 2);
+  end;
+
+  if not TryReadRealignList(aRepoRoot, ['diff-files', '--name-only', '--no-renames', '-z'], lChanged, aError) then
+    Exit(False);
+  for lPath in lChanged do
+  begin
+    if not lNotInTarget.Contains(lPath) then
+      aPaths.Add(lPath);
+  end;
+
+  // Neither comparison reports an "assume unchanged" path (lower-case tag), yet the reset can replace it.
+  if not TryReadRealignList(aRepoRoot, ['ls-files', '-v', '-z'], lChanged, aError) then
+    Exit(False);
+  for lPath in lChanged do
+  begin
+    if (Length(lPath) > 2) and CharInSet(lPath[1], ['a'..'z']) and not lNotInTarget.Contains(lPath.Substring(2)) then
+      aPaths.Add(lPath.Substring(2));
+  end;
+  Result := True;
+end;
+
+function TGitClient.TryCheckUntrackedInTheWay(const aRepoRoot, aTargetCommit: string;
+  out aError: string): Boolean;
+var
+  g: TGarbos;
+  lPaths, lReplacedSubmodules: TList<string>;
+  lIndex, lUntracked: TArray<string>;
+  lTracked: THashSet<string>;
+  lPath, lPart, lPrefix, lFullPath: string;
+  lParts: TArray<string>;
+  i: Integer;
+begin
+  // "reset --hard" silently replaces untracked and ignored files where the target has a tracked path.
+  GC(lPaths, TList<string>.Create, g);
+  GC(lReplacedSubmodules, TList<string>.Create, g);
+  if not TryReadRewrittenPaths(aRepoRoot, aTargetCommit, lPaths, lReplacedSubmodules, aError) then
+    Exit(False);
+  if not TryReadRealignList(aRepoRoot, ['ls-files', '-z'], lIndex, aError) then
+    Exit(False);
+  GC(lTracked, THashSet<string>.Create(TFastCaseAwareComparer.OrdinalIgnoreCase), g);
+  for lPath in lIndex do
+    lTracked.Add(lPath);
+
+  for lPath in lPaths do
+  begin
+    lPrefix := '';
+    lParts := lPath.Split(['/']);
+    for i := 0 to High(lParts) do
+    begin
+      lPart := lParts[i];
+      if lPrefix = '' then
+        lPrefix := lPart
+      else
+        lPrefix := lPrefix + '/' + lPart;
+      lFullPath := TPath.Combine(aRepoRoot, lPrefix.Replace('/', '\'));
+      if FileExists(lFullPath) and not lTracked.Contains(lPrefix) then
+      begin
+        aError := Format(rsRealignUntrackedInTheWay, [lPrefix]);
+        Exit(False);
+      end;
+    end;
+    if DirectoryExists(lFullPath) then
+    begin
+      // Git does not list what a submodule holds, and replacing a submodule removes its whole folder.
+      if lReplacedSubmodules.Contains(lPath) and not TDirectory.IsEmpty(lFullPath) then
+      begin
+        aError := Format(rsRealignUntrackedInTheWay, [lPath]);
+        Exit(False);
+      end;
+      if not TryReadRealignList(aRepoRoot, ['ls-files', '--others', '-z', '--', ':(literal)' + lPath], lUntracked,
+        aError) then
+        Exit(False);
+      if Length(lUntracked) > 0 then
+      begin
+        aError := Format(rsRealignUntrackedInTheWay, [lPath]);
+        Exit(False);
+      end;
+    end;
+  end;
+  Result := True;
+end;
+
+function TGitClient.TryRealignConfirmed(const aRepoRoot: string; const aConfirmed: TRealignState;
+  out aError: string): Boolean;
+var
+  lCurrent: TRealignState;
+begin
+  if aConfirmed.TargetCommit = '' then
+  begin
+    aError := rsRealignNotConfirmed;
+    Exit(False);
+  end;
+  if not TryRunRealignStep(aRepoRoot, ['fetch', '--prune', 'origin'], cDefaultNetworkTimeoutMs, aError) then
+    Exit(False);
+  if not TryReadRealignState(aRepoRoot, aConfirmed.TargetRef, lCurrent, aError) then
+    Exit(False);
+  if not aConfirmed.Matches(lCurrent) then
+  begin
+    aError := Format(rsRealignChanged, [aConfirmed.TargetRef]);
+    Exit(False);
+  end;
+  if not TryCheckUntrackedInTheWay(aRepoRoot, aConfirmed.TargetCommit, aError) then
+    Exit(False);
+  // The confirmed commit, not the ref name, so a concurrent fetch cannot change the target.
+  Result := TryRunRealignStep(aRepoRoot, ['reset', '--hard', aConfirmed.TargetCommit], 0, aError) and
+    TryRunRealignStep(aRepoRoot, ['checkout', '-B', aConfirmed.BranchName, aConfirmed.TargetCommit], 0, aError) and
+    TryRunRealignStep(aRepoRoot, ['branch', '--set-upstream-to=' + aConfirmed.TargetRef,
+      aConfirmed.BranchName], 0, aError);
+end;
+
+function TGitClient.TryFixSubmoduleFastForwardToMain(const aRepoRoot: string; const aMainRef: string;
+  out aError: string): Boolean;
+var
+  lRes: TGitResult;
+  lErr: string;
+  lBranchName: string;
+begin
+  if not TryGetRealignBranch(aMainRef, lBranchName, aError) then
+    Exit(False);
 
   if not TryRunGit(aRepoRoot, ['fetch', '--prune', 'origin'], lRes, lErr, cDefaultNetworkTimeoutMs) then
   begin

@@ -27,6 +27,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     Height = 220
     Align = alTop
     BevelOuter = bvNone
+    ParentColor = True
     TabOrder = 0
     object memPatterns: TMemo
       AlignWithMargins = True
@@ -73,6 +74,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     Height = 230
     Align = alClient
     BevelOuter = bvNone
+    ParentColor = True
     TabOrder = 1
     object lstPreview: TListBox
       AlignWithMargins = True
@@ -106,8 +108,9 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     Height = 38
     Align = alBottom
     BevelOuter = bvNone
+    ParentColor = True
     TabOrder = 2
-    object btnCancel: TBitBtn
+    object btnCancel: TButton
       AlignWithMargins = True
       Left = 484
       Top = 4
@@ -123,7 +126,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
       ModalResult = 2
       TabOrder = 0
     end
-    object btnApply: TBitBtn
+    object btnApply: TButton
       AlignWithMargins = True
       Left = 592
       Top = 4

@@ -44,6 +44,8 @@ type
     SubmoduleNeedsMainFastForward: Boolean;
     HasOrigin: Boolean;
     Upstream: string;
+    // Upstream is only a comparison ref: the branch tracks nothing, so plain "git pull/push" fails.
+    UpstreamIsFallback: Boolean;
     CanCompare: Boolean;
     UnrelatedHistory: Boolean;
     Behind: Integer;

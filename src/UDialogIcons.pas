@@ -4,11 +4,11 @@ interface
 
 uses
   System.Classes, System.SysUtils,
-  Vcl.Buttons, Vcl.VirtualImageList,
+  Vcl.StdCtrls, Vcl.VirtualImageList,
   AdvTypes;
 
 procedure ConfigureDialogButtonImages(const aCollection: TAdvSVGImageCollection;
-  const aImages: TVirtualImageList; const aCopyButton, aCloseButton: TBitBtn);
+  const aImages: TVirtualImageList; const aCopyButton, aCloseButton: TButton);
 
 implementation
 
@@ -49,7 +49,7 @@ begin
 end;
 
 procedure ConfigureDialogButtonImages(const aCollection: TAdvSVGImageCollection;
-  const aImages: TVirtualImageList; const aCopyButton, aCloseButton: TBitBtn);
+  const aImages: TVirtualImageList; const aCopyButton, aCloseButton: TButton);
 begin
   aImages.ImageCollection := nil;
   aCollection.Images.Clear;
@@ -60,11 +60,13 @@ begin
   if aCopyButton <> nil then
   begin
     aCopyButton.Images := aImages;
+    aCopyButton.ImageMargins.Left := 8;
     aCopyButton.ImageIndex := aImages.GetIndexByName(cDialogCopyIconName);
   end;
   if aCloseButton <> nil then
   begin
     aCloseButton.Images := aImages;
+    aCloseButton.ImageMargins.Left := 8;
     aCloseButton.ImageIndex := aImages.GetIndexByName(cDialogCloseIconName);
   end;
 end;

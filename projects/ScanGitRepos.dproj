@@ -182,6 +182,7 @@
         <DCCReference Include="..\src\UGitClient.pas"/>
         <DCCReference Include="..\src\UTortoiseGit.pas"/>
         <DCCReference Include="..\src\UModels.pas"/>
+        <DCCReference Include="..\src\URepoBadges.pas"/>
         <DCCReference Include="..\src\URepoCache.pas"/>
         <DCCReference Include="..\src\URepoListModel.pas"/>
         <DCCReference Include="..\src\URepoScanner.pas"/>

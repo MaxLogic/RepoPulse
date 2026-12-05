@@ -224,6 +224,7 @@ var
   lHasOrigin: boolean;
   lHasRemote: boolean;
   lUpstream: string;
+  lHasTrackingUpstream: Boolean;
   lCanCompare: boolean;
   lAhead: integer;
   lBehind: integer;
@@ -315,6 +316,7 @@ begin
   lUpstream := '';
   if not fGit.TryGetUpstream(aRepoRoot, lUpstream, lUpErr) then
     lUpstream := '';
+  lHasTrackingUpstream := lUpstream <> '';
 
   if (lUpstream = '') and lHasOrigin and (lBranch <> rsBranchDetached) and (lBranch <> rsBranchUnknown) then
   begin
@@ -462,6 +464,7 @@ begin
     (not lCanFastForwardToMain) and (not lUnrelatedHistory);
   aStatus.HasOrigin := lHasRemote;
   aStatus.Upstream := lUpstream;
+  aStatus.UpstreamIsFallback := (lUpstream <> '') and not lHasTrackingUpstream;
   aStatus.CanCompare := lCanCompare;
   aStatus.UnrelatedHistory := lUnrelatedHistory;
   aStatus.Ahead := lAhead;

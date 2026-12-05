@@ -5,7 +5,7 @@ interface
 uses
   System.Classes,
 
-  Vcl.Buttons, Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Forms, Vcl.StdCtrls,
+  Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Forms, Vcl.StdCtrls,
   UEscapeDialog;
 
 function TryLoadIgnoreRules(const aPath: string; const aDefaults: TArray<string>;
@@ -22,9 +22,9 @@ type
     memIgnorePaths: TMemo;
     lblIgnorePaths: TStaticText;
     pnlActions: TPanel;
-    btnAddFolder: TBitBtn;
-    btnCancel: TBitBtn;
-    btnOk: TBitBtn;
+    btnAddFolder: TButton;
+    btnCancel: TButton;
+    btnOk: TButton;
     procedure btnAddFolderClick(Sender: TObject);
     procedure btnOkClick(Sender: TObject);
   private

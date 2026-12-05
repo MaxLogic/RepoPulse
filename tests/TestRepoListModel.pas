@@ -12,6 +12,8 @@ type
   TRepoListModelTests = class
   private
     function MakeStatus(const aIndex: Integer; const aProblem, aDirty, aBehind: Boolean): TRepoStatus;
+    // Push needs local commits and nothing to pull; uncommitted changes alone no longer enable it (RP-061).
+    function MakeAhead(const aStatus: TRepoStatus): TRepoStatus;
   public
     [Test]
     procedure Projection_HandlesOneThousandItems;
@@ -33,6 +35,19 @@ type
     procedure UnrelatedHistory_IsExclusiveAndNotPullable;
     [Test]
     procedure VisibleActionRoots_HonorCurrentProjection;
+    [TestCase('Clean ahead 2 can push', 'main,origin/main,2,0,0,0,False,True')]
+    [TestCase('Dirty ahead can push', 'main,origin/main,2,0,1,0,False,True')]
+    [TestCase('Dirty without commits cannot push', 'main,origin/main,0,0,1,0,False,False')]
+    [TestCase('Diverged offers neither', 'main,origin/main,1,1,0,0,False,False')]
+    [TestCase('Behind 3 can pull', 'main,origin/main,0,3,0,0,True,False')]
+    [TestCase('Detached behind stays pullable', '(detached),,0,3,0,0,True,False')]
+    [TestCase('Detached ahead cannot push', '(detached),origin/main,1,0,0,0,False,False')]
+    [TestCase('Ahead without upstream cannot push', 'main,,1,0,0,0,False,False')]
+    [TestCase('Cached ahead cannot push', 'main,origin/main,1,0,0,1,False,False')]
+    [TestCase('Failed analysis offers neither', 'main,origin/main,0,3,0,2,False,False')]
+    [TestCase('Unrelated history offers neither', 'main,origin/main,2,0,0,3,False,False')]
+    procedure ActionEligibility_OffersOnlyActionsThatCanSucceed(const aBranch, aUpstream: string;
+      const aAhead, aBehind, aDirty, aFlaw: Integer; const aPull, aPush: Boolean);
     [Test]
     procedure Projection_SortsStreamedAndUpdatedDisplayPaths;
     [TestCase('Cached', 'True,False')]
@@ -111,6 +126,8 @@ begin
     Assert.AreEqual(1, lModel.VisibleCount);
     Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfAll));
     Assert.AreEqual(1, Length(lModel.VisibleActionRoots(TRepoListAction.rlaPull)));
+    lStatus.RepoRoot := 'C:\Repos\Keep';
+    lModel.AddOrUpdate(MakeAhead(lStatus), 'Keep');
     Assert.AreEqual('C:\Repos\Keep', lModel.VisibleActionRoots(TRepoListAction.rlaPush)[0]);
     lRules[0].Included := False;
     lModel.SetSearchQuery('Keep');
@@ -183,6 +200,8 @@ begin
     Assert.AreEqual(1, lModel.VisibleCount);
     Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfAll));
     Assert.AreEqual(1, Length(lModel.VisibleActionRoots(TRepoListAction.rlaPull)));
+    lStatus.RepoRoot := 'C:\Repos\Alpha';
+    lModel.AddOrUpdate(MakeAhead(lStatus), 'Alpha');
     Assert.AreEqual('C:\Repos\Alpha', lModel.VisibleActionRoots(TRepoListAction.rlaPush)[0]);
     lStatus.RepoRoot := 'C:\Repos\Delta';
     lModel.AddOrUpdate(lStatus, 'Delta');
@@ -197,12 +216,22 @@ begin
   end;
 end;
 
+function TRepoListModelTests.MakeAhead(const aStatus: TRepoStatus): TRepoStatus;
+begin
+  Result := aStatus;
+  Result.Behind := 0;
+  Result.IsOutOfDate := False;
+  Result.Ahead := 1;
+  Result.HasUnpushed := True;
+end;
+
 function TRepoListModelTests.MakeStatus(const aIndex: Integer;
   const aProblem, aDirty, aBehind: Boolean): TRepoStatus;
 begin
   Result := Default(TRepoStatus);
   Result.RepoRoot := Format('C:\Repos\Repo%.4d', [aIndex]);
   Result.Branch := 'main';
+  Result.Upstream := 'origin/main';
   Result.HasProblem := aProblem;
   Result.IsDirty := aDirty;
   Result.IsOutOfDate := aBehind;
@@ -224,12 +253,16 @@ begin
     lModel.AddOrUpdate(lStatus, 'Saved status');
     lModel.SetFilter(TRepoListFilter.rlfDirty);
     Assert.AreEqual(1, lModel.VisibleCount, 'Saved status must remain usable by filters');
+    lStatus.RepoRoot := 'C:\Repos\SavedAhead';
+    lModel.AddOrUpdate(MakeAhead(lStatus), 'Saved ahead');
     Assert.IsFalse(lModel.HasVisibleAction(TRepoListAction.rlaPull), 'Saved status cannot authorize Pull');
     Assert.IsFalse(lModel.HasVisibleAction(TRepoListAction.rlaPush), 'Saved status cannot authorize Push');
     Assert.AreEqual(0, Length(lModel.VisibleActionRoots(TRepoListAction.rlaPull)));
     Assert.AreEqual(0, Length(lModel.VisibleActionRoots(TRepoListAction.rlaPush)));
     lStatus.IsCached := False;
     lStatus.ScanFailed := False;
+    lModel.AddOrUpdate(MakeAhead(lStatus), 'Fresh ahead');
+    lStatus.RepoRoot := 'C:\Repos\Repo0001';
     lModel.AddOrUpdate(lStatus, 'Fresh status');
     Assert.IsTrue(lModel.HasVisibleAction(TRepoListAction.rlaPull));
     Assert.IsTrue(lModel.HasVisibleAction(TRepoListAction.rlaPush));
@@ -446,6 +479,38 @@ begin
   end;
 end;
 
+procedure TRepoListModelTests.ActionEligibility_OffersOnlyActionsThatCanSucceed(
+  const aBranch, aUpstream: string; const aAhead, aBehind, aDirty, aFlaw: Integer;
+  const aPull, aPush: Boolean);
+var
+  lModel: TRepoListModel;
+  lStatus: TRepoStatus;
+begin
+  lStatus := Default(TRepoStatus);
+  lStatus.RepoRoot := 'C:\Repos\Eligibility';
+  lStatus.Branch := aBranch;
+  lStatus.Upstream := aUpstream;
+  lStatus.Ahead := aAhead;
+  lStatus.Behind := aBehind;
+  lStatus.HasUnpushed := aAhead > 0;
+  lStatus.IsOutOfDate := aBehind > 0;
+  lStatus.IsDirty := aDirty = 1;
+  lStatus.IsCached := aFlaw = 1;
+  lStatus.ScanFailed := aFlaw = 2;
+  lStatus.UnrelatedHistory := aFlaw = 3;
+  lModel := TRepoListModel.Create;
+  try
+    lModel.SetFilter(TRepoListFilter.rlfAll);
+    lModel.AddOrUpdate(lStatus, 'Eligibility');
+    Assert.AreEqual(aPull, lModel.HasVisibleAction(TRepoListAction.rlaPull), 'Pull all');
+    Assert.AreEqual(aPush, lModel.HasVisibleAction(TRepoListAction.rlaPush), 'Push all');
+    Assert.AreEqual(Integer(Ord(aPull)), Integer(Length(lModel.VisibleActionRoots(TRepoListAction.rlaPull))));
+    Assert.AreEqual(Integer(Ord(aPush)), Integer(Length(lModel.VisibleActionRoots(TRepoListAction.rlaPush))));
+  finally
+    lModel.Free;
+  end;
+end;
+
 procedure TRepoListModelTests.VisibleActionRoots_HonorCurrentProjection;
 var
   lModel: TRepoListModel;
@@ -456,11 +521,13 @@ begin
   lModel := TRepoListModel.Create;
   try
     lStatus := MakeStatus(1, True, True, True);
-    lModel.AddOrUpdate(lStatus, 'Visible pull and push');
+    lModel.AddOrUpdate(lStatus, 'Visible pull');
     lStatus := MakeStatus(2, True, False, True);
     lModel.AddOrUpdate(lStatus, 'Hidden pull');
-    lStatus := MakeStatus(3, True, True, False);
+    lStatus := MakeAhead(MakeStatus(3, True, True, False));
     lModel.AddOrUpdate(lStatus, 'Visible push');
+    lStatus := MakeStatus(4, True, True, False);
+    lModel.AddOrUpdate(lStatus, 'Visible dirty only');
     lModel.AddWaiting('C:\Repos\Waiting', 'Waiting');
     lModel.SetFilter(TRepoListFilter.rlfDirty);
 
@@ -471,9 +538,8 @@ begin
     Assert.IsTrue(lModel.HasVisibleAction(TRepoListAction.rlaPush));
     Assert.AreEqual(1, Length(lPullRoots));
     Assert.AreEqual('C:\Repos\Repo0001', lPullRoots[0]);
-    Assert.AreEqual(2, Length(lPushRoots));
-    Assert.AreEqual('C:\Repos\Repo0001', lPushRoots[0]);
-    Assert.AreEqual('C:\Repos\Repo0003', lPushRoots[1]);
+    Assert.AreEqual(1, Length(lPushRoots), 'Uncommitted changes alone never enable Push');
+    Assert.AreEqual('C:\Repos\Repo0003', lPushRoots[0]);
     lModel.SetFilter(TRepoListFilter.rlfNoIssues);
     Assert.IsFalse(lModel.HasVisibleAction(TRepoListAction.rlaPull));
     Assert.IsFalse(lModel.HasVisibleAction(TRepoListAction.rlaPush));

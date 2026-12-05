@@ -35,8 +35,9 @@ type
     function IsExcluded(const aRoot: string; const aPatterns: TArray<string>): Boolean;
     function CompareItemIndices(const aLeft, aRight: Integer): Integer;
     function HasAttentionProblem(const aStatus: TRepoStatus): Boolean;
+    class function HasPullSource(const aStatus: TRepoStatus): Boolean; static;
+    class function PushTargetsSameName(const aStatus: TRepoStatus): Boolean; static;
     procedure InsertVisibleSorted(const aItemIndex: Integer);
-    function MatchesAction(const aItem: TRepoListItem; const aAction: TRepoListAction): Boolean;
     function MatchesFilter(const aItem: TRepoListItem; const aFilter: TRepoListFilter): Boolean;
     procedure RebuildVisible;
   public
@@ -59,12 +60,17 @@ type
     function HasVisibleAction(const aAction: TRepoListAction): Boolean;
     function VisibleRoots: TArray<string>;
     function VisibleActionRoots(const aAction: TRepoListAction): TArray<string>;
+    // The single Pull/Push eligibility rule: offer an action only when it can succeed.
+    class function AllowsAction(const aItem: TRepoListItem; const aAction: TRepoListAction): Boolean; static;
   end;
 
 implementation
 
 uses
   AutoFree;
+
+const
+  cDetachedBranch = '(detached)';
 
 procedure TRepoListModel.ReconcileInventory(const aCommittedRoots: TArray<string>);
 var
@@ -379,7 +385,7 @@ begin
     for i := 0 to fVisible.Count - 1 do
     begin
       lItem := fItems[fVisible[i]];
-      if MatchesAction(lItem, aAction) then
+      if AllowsAction(lItem, aAction) then
         lRoots.Add(lItem.RepoRoot);
     end;
     Result := lRoots.ToArray;
@@ -394,23 +400,42 @@ var
 begin
   for i := 0 to fVisible.Count - 1 do
   begin
-    if MatchesAction(fItems[fVisible[i]], aAction) then
+    if AllowsAction(fItems[fVisible[i]], aAction) then
       Exit(True);
   end;
   Result := False;
 end;
 
-function TRepoListModel.MatchesAction(const aItem: TRepoListItem;
+class function TRepoListModel.HasPullSource(const aStatus: TRepoStatus): Boolean;
+begin
+  // A detached head pulls from an explicit remote branch, so it needs no tracking upstream.
+  Result := SameText(aStatus.Branch, cDetachedBranch) or not aStatus.UpstreamIsFallback;
+end;
+
+class function TRepoListModel.PushTargetsSameName(const aStatus: TRepoStatus): Boolean;
+var
+  lSlashPos: Integer;
+begin
+  // Plain "git push" under the default push.default=simple refuses a differently named upstream branch.
+  lSlashPos := aStatus.Upstream.IndexOf('/');
+  Result := (lSlashPos > 0) and (aStatus.Upstream.Substring(lSlashPos + 1) = aStatus.Branch);
+end;
+
+class function TRepoListModel.AllowsAction(const aItem: TRepoListItem;
   const aAction: TRepoListAction): Boolean;
+var
+  lDetached: Boolean;
 begin
   if (aItem.State <> TRepoListItemState.rlisReady) or aItem.Status.IsCached or
-    aItem.Status.ScanFailed then
+    aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory then
     Exit(False);
+  lDetached := SameText(aItem.Status.Branch, cDetachedBranch);
   case aAction of
     TRepoListAction.rlaPull:
-      Result := aItem.Status.IsOutOfDate and (not aItem.Status.UnrelatedHistory);
+      Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and HasPullSource(aItem.Status);
     TRepoListAction.rlaPush:
-      Result := aItem.Status.IsDirty;
+      Result := (aItem.Status.Ahead > 0) and (aItem.Status.Behind = 0) and
+        not aItem.Status.UpstreamIsFallback and not lDetached and PushTargetsSameName(aItem.Status);
   else
     Result := False;
   end;
@@ -439,7 +464,7 @@ begin
       Result := aItem.Status.UnrelatedHistory;
     TRepoListFilter.rlfReadyToPull:
       Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and
-        (not aItem.Status.IsDirty) and (not aItem.Status.UnrelatedHistory);
+        (not aItem.Status.IsDirty) and (not aItem.Status.UnrelatedHistory) and HasPullSource(aItem.Status);
     TRepoListFilter.rlfBehindOnly:
       Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and
         (not aItem.Status.UnrelatedHistory);
@@ -452,7 +477,7 @@ begin
     TRepoListFilter.rlfDirty:
       Result := aItem.Status.IsDirty;
     TRepoListFilter.rlfDetached:
-      Result := SameText(aItem.Status.Branch, '(detached)');
+      Result := SameText(aItem.Status.Branch, cDetachedBranch);
     TRepoListFilter.rlfNoIssues:
       Result := not HasAttentionProblem(aItem.Status);
     TRepoListFilter.rlfAll:

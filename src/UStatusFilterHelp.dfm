@@ -6,7 +6,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
   Caption = 'Status Filter Help'
   ClientHeight = 436
   ClientWidth = 640
-  Color = clBtnFace
+  Color = clWindow
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -13
@@ -25,6 +25,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
     Height = 380
     Align = alClient
     BevelOuter = bvNone
+    ParentColor = True
     Padding.Left = 16
     Padding.Top = 16
     Padding.Right = 16
@@ -47,7 +48,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
         ''
         'Unrelated history: HEAD and upstream have no common ancestor; ahead/behind counts are suppressed and Pull all is disabled.'
         ''
-        'Safe pull: clean and behind - behind, not ahead, and without dirty files.'
+        'Safe pull: clean and behind - behind, not ahead, without dirty files, and with a tracking upstream or a detached HEAD.'
         ''
         'Behind, not ahead - behind and not ahead; includes dirty and detached repositories.'
         ''
@@ -76,12 +77,13 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
     Height = 56
     Align = alBottom
     BevelOuter = bvNone
+    ParentColor = True
     Padding.Left = 16
     Padding.Top = 10
     Padding.Right = 16
     Padding.Bottom = 10
     TabOrder = 1
-    object btnClose: TBitBtn
+    object btnClose: TButton
       Left = 536
       Top = 10
       Width = 88
