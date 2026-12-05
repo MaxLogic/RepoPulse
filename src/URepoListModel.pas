@@ -11,7 +11,7 @@ uses
 
 type
   TRepoListFilter = (rlfAttention, rlfOperationFailed, rlfScanFailed, rlfUnrelatedHistory,
-    rlfReadyToPull, rlfBehindOnly, rlfDiverged, rlfAhead, rlfDirty, rlfDetached, rlfNoIssues, rlfAll);
+    rlfReadyToPull, rlfBehindOnly, rlfDiverged, rlfAhead, rlfDirty, rlfDetached, rlfNoIssues, rlfAll, rlfNotAnalyzed);
   TRepoListAction = (rlaPull, rlaPush);
   TRepoListItemState = (rlisWaiting, rlisReady);
 
@@ -451,7 +451,7 @@ begin
       fSearch.Matches(aItem.RepoRoot)) then
     Exit(False);
   if aItem.State = TRepoListItemState.rlisWaiting then
-    Exit(aFilter in [TRepoListFilter.rlfAttention, TRepoListFilter.rlfAll]);
+    Exit(aFilter in [TRepoListFilter.rlfNotAnalyzed, TRepoListFilter.rlfAll]);
   case aFilter of
     TRepoListFilter.rlfAttention:
       Result := HasAttentionProblem(aItem.Status);
@@ -482,6 +482,8 @@ begin
       Result := not HasAttentionProblem(aItem.Status);
     TRepoListFilter.rlfAll:
       Result := True;
+    TRepoListFilter.rlfNotAnalyzed:
+      Result := False;
   else
     Result := True;
   end;

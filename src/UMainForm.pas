@@ -20,7 +20,7 @@ type
   {$SCOPEDENUMS ON}
   TRepoAction = (raPull, raCommit, raPush, raFetch, raFixSubmoduleMain, raRescan, raOpenFolder);
   TRepoFilter = (rfAttention, rfOperationFailed, rfScanFailed, rfUnrelatedHistory,
-    rfReadyToPull, rfBehindOnly, rfDiverged, rfAhead, rfDirty, rfDetached, rfNoIssues, rfAll);
+    rfReadyToPull, rfBehindOnly, rfDiverged, rfAhead, rfDirty, rfDetached, rfNoIssues, rfAll, rfNotAnalyzed);
 
   TRepositoryOperationKind = (rokDiscovery, rokAnalysis);
   TRepositoryOperationRequest = record
@@ -298,6 +298,8 @@ resourcestring
   rsFilterDetached = 'Detached';
   rsFilterNoIssues = 'No issues';
   rsFilterAll = 'All';
+  rsFilterNotAnalyzed = 'Not analyzed';
+  rsNotAnalyzedEmpty = 'No repositories match the current filters. %d not analyzed. Select Not analyzed or All, then Analyze Repos.';
   rsFilterCountFmt = '%s (%d)';
   rsPullAll = 'Pull all';
   rsPushAll = 'Push all';
@@ -515,6 +517,7 @@ begin
     cboStatusFilter.Items.Add(Format(rsFilterCountFmt, [rsFilterDetached, 0]));
     cboStatusFilter.Items.Add(Format(rsFilterCountFmt, [rsFilterNoIssues, 0]));
     cboStatusFilter.Items.Add(Format(rsFilterCountFmt, [rsFilterAll, 0]));
+    cboStatusFilter.Items.Add(Format(rsFilterCountFmt, [rsFilterNotAnalyzed, 0]));
     cboStatusFilter.ItemIndex := 0;
   finally
     cboStatusFilter.Items.EndUpdate;
@@ -930,6 +933,7 @@ begin
   lNames[TRepoFilter.rfDetached] := rsFilterDetached;
   lNames[TRepoFilter.rfNoIssues] := rsFilterNoIssues;
   lNames[TRepoFilter.rfAll] := rsFilterAll;
+  lNames[TRepoFilter.rfNotAnalyzed] := rsFilterNotAnalyzed;
   for lFilter := Low(TRepoFilter) to High(TRepoFilter) do
     lCounts[lFilter] := fRepoListModel.FilterCount(TRepoListFilter(Ord(lFilter)));
 
@@ -957,8 +961,12 @@ begin
   UpdateSearchFilterCaption(fRepoListModel.VisibleCount, fRepoListModel.Count,
     fRepoListModel.Count > 0);
   if (fRepoListModel.Count > 0) and (fRepoListModel.VisibleCount = 0) then
-    UpdateStatusText(rsNoMatchingRepositories)
-  else if stsMain.SimpleText = rsNoMatchingRepositories then
+  begin
+    if lCounts[TRepoFilter.rfNotAnalyzed] > 0 then
+      UpdateStatusText(Format(rsNotAnalyzedEmpty, [lCounts[TRepoFilter.rfNotAnalyzed]]))
+    else
+      UpdateStatusText(rsNoMatchingRepositories);
+  end else if stsMain.SimpleText.StartsWith('No repositories match the current filters.') then
     UpdateStatusText(Format(rsVisibleRepositoryCount,
       [fRepoListModel.VisibleCount, fRepoListModel.Count]));
 end;

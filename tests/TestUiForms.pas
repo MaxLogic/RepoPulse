@@ -132,6 +132,10 @@ type
     procedure Filters_KeepCountsCurrentAfterResultsAndCompletion;
     [Test]
     procedure StatusFilter_SurvivesRestart;
+    [Test]
+    procedure StatusFilter_ReadsOldOrdinalAndDefaultsToAll;
+    [Test]
+    procedure StatusFilter_ExplainsWaitingRows;
     [TestCase('Negative', '-1')]
     [TestCase('Past end', '999')]
     procedure StatusFilter_InvalidSavedIndexUsesAttention(const aIndex: Integer);
@@ -504,6 +508,40 @@ begin
   finally
     lForm.Free;
   end;
+end;
+
+procedure TUiFormTests.StatusFilter_ReadsOldOrdinalAndDefaultsToAll;
+var
+  g: TGarbos;
+  lSettings: TAppSettings;
+  lForm: TTestMainForm;
+begin
+  GC(lSettings, TAppSettings.Create, g);
+  TFile.WriteAllText(TAppSettings.GetSettingsFilePath, '[Scan]' + sLineBreak + 'StatusFilterIndex=8');
+  lSettings.Load;
+  Assert.AreEqual(Ord(TRepoFilter.rfDirty), lSettings.StatusFilterIndex);
+  TFile.WriteAllText(TAppSettings.GetSettingsFilePath, '[Scan]' + sLineBreak);
+  GC(lForm, TTestMainForm.Create(nil), g);
+  Assert.AreEqual(Ord(TRepoFilter.rfAll), lForm.cboStatusFilter.ItemIndex);
+end;
+
+procedure TUiFormTests.StatusFilter_ExplainsWaitingRows;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  for var i := 1 to 10 do
+    lForm.AddRepoForTest('C:\RepoPulseFixture\Waiting' + IntToStr(i));
+  lForm.cboStatusFilter.ItemIndex := Ord(TRepoFilter.rfAttention);
+  lForm.cboStatusFilterChange(nil);
+  Assert.AreEqual('Needs attention (0)', lForm.cboStatusFilter.Items[0]);
+  Assert.AreEqual('No issues (0)', lForm.cboStatusFilter.Items[10]);
+  Assert.AreEqual('All (10)', lForm.cboStatusFilter.Items[11]);
+  Assert.AreEqual('Not analyzed (10)', lForm.cboStatusFilter.Items[12]);
+  Assert.AreEqual(Cardinal(0), lForm.RepoTree.RootNodeCount);
+  Assert.Contains(lForm.stsMain.SimpleText, '10 not analyzed');
+  Assert.Contains(lForm.stsMain.SimpleText, 'Select Not analyzed or All, then Analyze Repos');
 end;
 
 procedure TUiFormTests.StatusFilter_InvalidSavedIndexUsesAttention(const aIndex: Integer);
@@ -1427,7 +1465,7 @@ begin
     GC(lSettings, TAppSettings.Create, g);
     lSettings.Load;
     lSettings.TargetRepoName := 'RepoPulsePendingFocusUi';
-    lSettings.StatusFilterIndex := Ord(TRepoFilter.rfAttention);
+    lSettings.StatusFilterIndex := Ord(TRepoFilter.rfNotAnalyzed);
     lSettings.RepositoryExclusions := [];
     SetLength(lRules, 2);
     lRules[0].Path := lRoot;
@@ -3341,7 +3379,7 @@ var
 begin
   lForm := TfrmMain.Create(nil);
   try
-    Assert.AreEqual(12, lForm.cboStatusFilter.Items.Count);
+    Assert.AreEqual(13, lForm.cboStatusFilter.Items.Count);
     Assert.AreEqual('Needs attention (0)', lForm.cboStatusFilter.Items[0]);
     Assert.AreEqual('Operation failed (0)', lForm.cboStatusFilter.Items[1]);
     Assert.AreEqual('Scan failed (0)', lForm.cboStatusFilter.Items[2]);
@@ -3354,6 +3392,7 @@ begin
     Assert.AreEqual('Detached (0)', lForm.cboStatusFilter.Items[9]);
     Assert.AreEqual('No issues (0)', lForm.cboStatusFilter.Items[10]);
     Assert.AreEqual('All (0)', lForm.cboStatusFilter.Items[11]);
+    Assert.AreEqual('Not analyzed (0)', lForm.cboStatusFilter.Items[12]);
     lHelp := lForm.FindComponent('btnStatusFilterHelp');
     Assert.IsNotNull(lHelp);
     Assert.AreEqual('TButton', lHelp.ClassName);
@@ -3396,6 +3435,7 @@ begin
     Assert.Contains(lHelpMemo.Text, 'Detached');
     Assert.Contains(lHelpMemo.Text, 'No issues');
     Assert.Contains(lHelpMemo.Text, 'All');
+    Assert.Contains(lHelpMemo.Text, 'Not analyzed');
     Assert.IsNotNull(lCloseButton);
     Assert.IsTrue(lCloseButton.Cancel);
   finally

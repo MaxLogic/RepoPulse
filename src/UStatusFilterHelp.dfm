@@ -40,7 +40,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
       BorderStyle = bsNone
       Color = clWindow
       Lines.Strings = (
-        'Needs attention: any Git, scan, Pull, or Push problem.'
+        'Needs attention: analyzed repositories with any Git, scan, Pull, or Push problem.'
         ''
         'Operation failed: the last Pull or Push failed during this application session.'
         ''
@@ -60,9 +60,11 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
         ''
         'Detached: HEAD is detached.'
         ''
-        'No issues: none of the Needs attention conditions apply.'
+        'No issues: analyzed repositories with none of the Needs attention conditions.'
         ''
-        'All: every discovered repository, including waiting and failed rows.')
+        'All: every discovered repository, including waiting and failed rows.'
+        ''
+        'Not analyzed: known repositories without an analysis result.')
       ReadOnly = True
       ScrollBars = ssVertical
       TabOrder = 0
