@@ -1267,6 +1267,15 @@ begin
     if not lNotInTarget.Contains(lPath) then
       aPaths.Add(lPath);
   end;
+
+  // Neither comparison reports an "assume unchanged" path (lower-case tag), yet the reset can replace it.
+  if not TryReadRealignList(aRepoRoot, ['ls-files', '-v', '-z'], lChanged, aError) then
+    Exit(False);
+  for lPath in lChanged do
+  begin
+    if (Length(lPath) > 2) and CharInSet(lPath[1], ['a'..'z']) and not lNotInTarget.Contains(lPath.Substring(2)) then
+      aPaths.Add(lPath.Substring(2));
+  end;
   Result := True;
 end;
 

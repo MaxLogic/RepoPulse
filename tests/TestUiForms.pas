@@ -196,6 +196,7 @@ type
     [TestCase('Tracked folder replaced by a file', 'd,d')]
     [TestCase('Submodule that the target has as a file', 'm,m\keep.log')]
     [TestCase('Nested tracked folder replaced by a file', 'n/d,n\d')]
+    [TestCase('Assume-unchanged file replaced by a folder', 'h.txt,h.txt\keep.log')]
     procedure Realign_KeepsUntrackedContentBehindATrackedPath(const aPath, aPrecious: string);
     [Test]
     procedure PullAndPush_NeedATrackingUpstreamNotOnlyAComparisonRef;
@@ -2652,6 +2653,7 @@ begin
     ForceDirectories(CombinePath([lRepo, 'n', 'd']));
     TFile.WriteAllText(CombinePath([lRepo, 'n', 'd', 'f.txt']), 'published', TEncoding.ASCII);
     TFile.WriteAllText(lNested, 'published', TEncoding.ASCII);
+    TFile.WriteAllText(TPath.Combine(lRepo, 'h.txt'), 'published', TEncoding.ASCII);
     RunFixtureGit(lGit, lRepo, ['add', '.']);
     RunFixtureGit(lGit, lRepo, ['commit', '-m', 'published']);
     RunFixtureGit(lGit, lRepo, ['remote', 'add', 'origin', lRemote]);
@@ -2668,6 +2670,12 @@ begin
     end else if aPath = 'n/d' then
     begin
       TDirectory.Delete(CombinePath([lRepo, 'n', 'd']), True);
+    end else if aPath = 'h.txt' then
+    begin
+      // Git status says nothing about this path any more.
+      RunFixtureGit(lGit, lRepo, ['update-index', '--assume-unchanged', 'h.txt']);
+      TFile.Delete(TPath.Combine(lRepo, 'h.txt'));
+      ForceDirectories(TPath.Combine(lRepo, 'h.txt'));
     end else begin
       // A clean nested repository: its ignored file does not show in the status of either repository.
       RunFixtureGit(lGit, lRepo, ['rm', '--quiet', 'm']);
