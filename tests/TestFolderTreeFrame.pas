@@ -5,7 +5,7 @@ interface
 uses
   System.Classes, System.Diagnostics, System.IOUtils, System.SysUtils, System.Types,
   Winapi.Messages, Winapi.Windows,
-  Vcl.ComCtrls, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.Menus,
+  Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.Menus,
   DUnitX.TestFramework,
   UFolderSelection, UFolderTreeFrame;
 
@@ -23,6 +23,7 @@ type
   TTestFolderTreeFrame = class(TFolderTreeFrame)
   public
     function FindNodeForTest(const aPath: string): TTreeNode;
+    function NodeCaptionForTest(const aNode: TTreeNode): string;
     function NodePathForTest(const aNode: TTreeNode): string;
     procedure RequestChildrenForTest(const aPath: string);
     procedure CancelEnumerationForTest;
@@ -53,11 +54,13 @@ type
     fNativePopupTimedOut: Boolean;
     procedure CaptureRecreateException(aSender: TObject; E: Exception);
     procedure PopupOpened(aSender: TObject);
+    procedure CopyPopupOpened(aSender: TObject);
     procedure InvokePopupAction(aSender: TObject);
     procedure DiscoverHere(aSender: TObject; const aPath: string);
     procedure SendPointerContext(const aNode: TTreeNode);
     class function Rule(const aPath: string; const aIncluded: Boolean): TFolderSelectionRule; static;
     procedure SelectionChanged(aSender: TObject);
+    function ReadClipboardText: string;
     procedure WaitForEnumeration;
     procedure CreateJunction(const aLinkPath, aTargetPath: string);
   public
@@ -106,6 +109,12 @@ type
     procedure Popup_DisabledAvailabilityBlocksUntilReenabled;
     [Test]
     procedure Popup_AvailabilityChangesUpdateOpenMenuAndGuardDispatch;
+    [Test]
+    procedure NodeCaption_ShowsFolderNameBelowRootAndFullPathAtRoot;
+    [Test]
+    procedure CtrlC_CopiesFocusedFolderPathToClipboard;
+    [Test]
+    procedure Popup_CopyPathCopiesCapturedNodePathAndHasNonClashingAccelerator;
   end;
 
 implementation
@@ -133,6 +142,11 @@ end;
 function TTestFolderTreeFrame.FindNodeForTest(const aPath: string): TTreeNode;
 begin
   Result := FindNode(aPath);
+end;
+
+function TTestFolderTreeFrame.NodeCaptionForTest(const aNode: TTreeNode): string;
+begin
+  Result := NodeCaption(aNode);
 end;
 
 function TTestFolderTreeFrame.NodePathForTest(const aNode: TTreeNode): string;
@@ -296,6 +310,25 @@ end;
 procedure TFolderTreeFrameTests.SelectionChanged(aSender: TObject);
 begin
   Inc(fChangeCount);
+end;
+
+function TFolderTreeFrameTests.ReadClipboardText: string;
+var
+  lStopwatch: TStopwatch;
+begin
+  lStopwatch := TStopwatch.StartNew;
+  repeat
+    try
+      Exit(Clipboard.AsText);
+    except
+      on EClipboardException do
+      begin
+        if lStopwatch.ElapsedMilliseconds >= 2000 then
+          raise;
+      end;
+    end;
+    TThread.Sleep(10);
+  until False;
 end;
 
 procedure TFolderTreeFrameTests.WaitForEnumeration;
@@ -832,6 +865,106 @@ begin
   Assert.AreEqual('x:\', fFrame.ContextPath);
   Assert.IsFalse(EvaluateFolderSelection('Y:\', fFrame.Rules));
   Assert.AreEqual(0, fChangeCount);
+end;
+
+procedure TFolderTreeFrameTests.NodeCaption_ShowsFolderNameBelowRootAndFullPathAtRoot;
+var
+  lNode: TTreeNode;
+begin
+  fFrame.Initialize([
+    Rule('f:\projects\MaxLogic', True),
+    Rule('f:\projects\Other', False),
+    Rule('\\nas\share\team', False),
+    Rule('C:\tree-fixture\a (b)', False)
+  ], []);
+
+  lNode := fFrame.FindNodeForTest('f:\projects\MaxLogic');
+  Assert.IsNotNull(lNode);
+  Assert.AreEqual('maxlogic (checked)', lNode.Text);
+  Assert.AreEqual('maxlogic (checked)', fFrame.NodeCaptionForTest(lNode));
+  Assert.AreEqual('f:\projects\maxlogic', fFrame.NodePathForTest(lNode));
+
+  lNode := fFrame.FindNodeForTest('f:\');
+  Assert.IsNotNull(lNode);
+  Assert.AreEqual('f:\ (mixed)', lNode.Text);
+
+  lNode := fFrame.FindNodeForTest('\\nas\share');
+  Assert.IsNotNull(lNode);
+  Assert.AreEqual(NormalizeSelectionPath('\\nas\share') + ' (unchecked)', lNode.Text);
+
+  lNode := fFrame.FindNodeForTest('C:\tree-fixture\a (b)');
+  Assert.IsNotNull(lNode);
+  Assert.AreEqual('a (b) (unchecked)', lNode.Text);
+  Assert.AreEqual('c:\tree-fixture\a (b)', fFrame.NodePathForTest(lNode));
+end;
+
+procedure TFolderTreeFrameTests.CtrlC_CopiesFocusedFolderPathToClipboard;
+var
+  lNode: TTreeNode;
+  lKey: Word;
+begin
+  fFrame.Initialize([Rule('f:\projects\MaxLogic', True)], []);
+  lNode := fFrame.FindNodeForTest('f:\projects\MaxLogic');
+  Assert.IsNotNull(lNode);
+  fFrame.FolderTree.Selected := lNode;
+  Clipboard.AsText := 'sentinel';
+
+  lKey := Ord('C');
+  fFrame.FolderTree.OnKeyDown(fFrame.FolderTree, lKey, [ssCtrl]);
+  Assert.AreEqual(Word(0), lKey);
+  Assert.AreEqual('f:\projects\maxlogic', ReadClipboardText);
+  Assert.AreEqual(0, fChangeCount);
+end;
+
+procedure TFolderTreeFrameTests.CopyPopupOpened(aSender: TObject);
+begin
+  Inc(fPopupCount);
+  Assert.IsFalse(fFrame.DiscoverHereItem.Enabled);
+  Assert.IsTrue(fFrame.CopyPathItem.Enabled);
+  fFrame.CopyPathItem.Click;
+  PostMessage(PopupList.Window, WM_CANCELMODE, 0, 0);
+end;
+
+procedure TFolderTreeFrameTests.Popup_CopyPathCopiesCapturedNodePathAndHasNonClashingAccelerator;
+var
+  lDiscoverAccel, lCopyAccel: string;
+  lNode: TTreeNode;
+  lPoint: TPoint;
+  lRect: TRect;
+begin
+  lDiscoverAccel := GetHotKey(fFrame.DiscoverHereItem.Caption);
+  lCopyAccel := GetHotKey(fFrame.CopyPathItem.Caption);
+  Assert.IsTrue(lDiscoverAccel <> '', 'Update Repo list here must have an accelerator');
+  Assert.IsTrue(lCopyAccel <> '', 'Copy path must have an accelerator');
+  Assert.AreNotEqual(UpperCase(lDiscoverAccel), UpperCase(lCopyAccel),
+    'Popup accelerators must not clash');
+
+  fFrame.Initialize([Rule('C:\tree-fixture\a (b)', False)], []);
+  lNode := fFrame.FindNodeForTest('C:\tree-fixture\a (b)');
+  Assert.IsNotNull(lNode);
+  fFrame.DiscoveryEnabled := False;
+  Clipboard.AsText := 'sentinel';
+
+  fFrame.FolderPopup.OnPopup := nil;
+  fFrame.FolderTree.Selected := lNode;
+  fForm.Visible := True;
+  lNode.MakeVisible;
+  lRect := lNode.DisplayRect(True);
+  lPoint := Point(lRect.Left + 2, lRect.Top + 2);
+  PostMessage(fFrame.Handle, WM_NULL, 0, 0);
+  // Verify CopyPathItem is enabled during popup even when DiscoveryEnabled is False,
+  // and clicking it copies the captured node path.
+  fFrame.FolderPopup.OnPopup := CopyPopupOpened;
+  fFrame.FolderTree.Perform(WM_CONTEXTMENU, fFrame.FolderTree.Handle,
+    MakeLParam(Word(fFrame.FolderTree.ClientToScreen(lPoint).X),
+      Word(fFrame.FolderTree.ClientToScreen(lPoint).Y)));
+  Assert.AreEqual(1, fPopupCount);
+  Assert.AreEqual('c:\tree-fixture\a (b)', ReadClipboardText);
+  Assert.AreEqual(0, fDiscoverCount);
+  Assert.IsFalse(fFrame.CopyPathItem.Enabled);
+  Clipboard.AsText := 'after-close';
+  fFrame.CopyPathItem.Click;
+  Assert.AreEqual('after-close', ReadClipboardText);
 end;
 
 initialization
