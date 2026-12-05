@@ -4,7 +4,7 @@ interface
 
 uses
   System.Classes, System.DateUtils, System.Diagnostics, System.Generics.Collections, System.ImageList, System.IOUtils,
-  System.Skia, System.StrUtils, System.SyncObjs, System.SysUtils, System.Types,
+  System.Skia, System.SyncObjs, System.SysUtils, System.Types,
   Winapi.ShellAPI, Winapi.Windows,
   Vcl.BaseImageCollection, Vcl.Buttons, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs,
   Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.ImgList, Vcl.Menus, Vcl.Skia, Vcl.StdCtrls,
@@ -12,7 +12,7 @@ uses
   AdvTypes, VirtualTrees, VirtualTrees.Accessibility,
   AutoFree, AutoHourGlass, CancelToken, MaxLogic.ApplicationMessageManager, MaxLogic.Logger,
   UAppSettings, UBoundedParallel, UBulkActionResults, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
-  UPathRules, URepoCache, URepoListModel, URepoPathDisplay, URepoScanner, URepositoryAccessibility,
+  UPathRules, URepoBadges, URepoCache, URepoListModel, URepoPathDisplay, URepoScanner, URepositoryAccessibility,
   URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp,
   UTextDetailsDialog, UTortoiseGit, UUiEventQueue;
 
@@ -156,6 +156,7 @@ type
       out aPullRect, aPushRect, aMoreRect: TRect);
     procedure PerformRepoAction(const aRequest: TRepoActionRequest);
     procedure AddWaitingRepo(const aRepoRoot: string);
+    function BuildRealignConfirmation(const aStatus: TRepoStatus): string;
     procedure HandleUiEvent(const aEvent: TUiEvent);
     function SelectedRepoRoot: string;
     procedure RefreshRepoTree(const aSelectionRoot: string = '');
@@ -206,7 +207,6 @@ type
     function ReadSettingsFromUi(out aError: string): Boolean;
     function ResolveIgnoreDirsPath: string;
     function GetRelativeRepoPath(const aRepoRoot: string): string;
-    function BuildDirtyBadge(const aDirtySummary: string; out aHasFiles: Boolean): string;
     procedure UpdateStatusFilterItems;
     procedure StartScan;
     function CreateDiscoveryRequest: TRepositoryOperationRequest;
@@ -362,22 +362,8 @@ const
   rsErrActionThrottleRange = 'Pull/Push threads must be >= 1';
   rsErrCacheTtlNumber = 'CacheTtlSeconds must be a number';
   rsErrCacheTtlRange = 'CacheTtlSeconds must be >= 0';
-  rsBadgeBranch = 'Branch: ';
-  rsBadgePullFailed = 'Pull failed';
-  rsBadgePushFailed = 'Push failed';
-  rsBadgeScanFailed = 'Scan failed';
-  rsBadgeUnrelatedHistory = 'Unrelated history';
-  rsBadgeFetchFailed = 'Fetch failed';
-  rsBadgeNoOrigin = 'No origin';
-  rsBadgeNoUpstream = 'No upstream';
-  rsBadgeBehind = 'Behind: ';
-  rsBadgeAhead = 'Ahead: ';
-  rsBadgeSyncOk = 'Clean';
-  rsBadgeDirty = 'Dirty';
-  rsBadgeSubmoduleNoFastForward = 'No fast-forward to ';
   rsStatusReady = 'Ready';
   rsStatusScanning = 'Scanning...';
-  rsStatusWaiting = 'Not analyzed';
   rsLoadingInventory = 'Loading saved repositories...';
   rsAnalysisRequired = 'Analyze this repository before changing it.';
   rsInventoryLoaded = 'Saved repositories loaded: %d';
@@ -395,8 +381,14 @@ const
   rsObservationYears = '%d years ago';
   rsObservationUnknown = 'at an unknown time';
   rsFixSubmoduleMissingRef = 'Cannot realign the branch because origin/main and origin/master are missing.';
-  rsFixSubmoduleConfirm = 'This will run "git fetch --prune origin", "git reset --hard %s", and "git checkout -B %s %s".'#13#10 +
-    'This discards local commits/changes in that repo. Continue?';
+  rsFixSubmoduleConfirm = 'This will run "git fetch --prune origin", "git reset --hard %s", and "git checkout -B %s %s".'#13#10#13#10 +
+    '%s'#13#10'%s'#13#10#13#10'Continue?';
+  rsRealignNoCommits = 'No local commits will be discarded.';
+  rsRealignOneCommit = '1 local commit will be discarded.';
+  rsRealignCommitsFmt = '%d local commits will be discarded.';
+  rsRealignUnknownCommits = 'The number of local commits that will be discarded could not be determined.';
+  rsRealignDirty = 'Uncommitted changes will be lost.';
+  rsRealignNotDirty = 'The last analysis found no uncommitted changes.';
 
 const
   cLogScanStarted = 'Repository operation started.';
@@ -815,79 +807,6 @@ function TfrmMain.GetRelativeRepoPath(const aRepoRoot: string): string;
 begin
   Result := BuildRelativeRepoPath(aRepoRoot, SelectedFolderRoots(FolderPane.Rules));
 end;
-
-function TfrmMain.BuildDirtyBadge(const aDirtySummary: string; out aHasFiles: Boolean): string;
-var
-  lText: string;
-  lParts: TArray<string>;
-  lFiles: TList<string>;
-  g: TGarbos;
-  lItem: string;
-  lTrimmed: string;
-  lOut: TStringList;
-  lExtra: Integer;
-  lToken: string;
-  lPos: Integer;
-begin
-  aHasFiles := False;
-  lText := Trim(aDirtySummary);
-  if lText = '' then
-  begin
-    Result := rsBadgeDirty;
-    Exit;
-  end;
-
-  lText := StringReplace(lText, #13#10, ',', [rfReplaceAll]);
-  lText := StringReplace(lText, #10, ',', [rfReplaceAll]);
-  lText := StringReplace(lText, ';', ',', [rfReplaceAll]);
-  lText := StringReplace(lText, '|', ',', [rfReplaceAll]);
-
-  lParts := SplitString(lText, ',');
-  GC(lFiles, TList<string>.Create, g);
-  for lItem in lParts do
-  begin
-    lTrimmed := Trim(lItem);
-    if lTrimmed = '' then
-      Continue;
-    if (Length(lTrimmed) >= 3) and (lTrimmed[3] = ' ') then
-      lTrimmed := Trim(Copy(lTrimmed, 4, MaxInt))
-    else begin
-      lPos := LastDelimiter(' ', lTrimmed);
-      if lPos > 0 then
-      begin
-        lToken := Trim(Copy(lTrimmed, lPos + 1, MaxInt));
-        if lToken <> '' then
-          lTrimmed := lToken;
-      end;
-    end;
-    if lTrimmed <> '' then
-      lFiles.Add(lTrimmed);
-  end;
-
-  if lFiles.Count = 0 then
-  begin
-    Result := rsBadgeDirty;
-    Exit;
-  end;
-
-  aHasFiles := True;
-  GC(lOut, TStringList.Create, g);
-  lOut.Delimiter := ',';
-  lOut.StrictDelimiter := True;
-  lExtra := 0;
-  for lItem in lFiles do
-  begin
-    if lOut.Count < 3 then
-      lOut.Add(lItem)
-    else
-      Inc(lExtra);
-  end;
-
-  Result := rsBadgeDirty + ': ' + StringReplace(lOut.CommaText, ',', ', ', [rfReplaceAll]);
-  if lExtra > 0 then
-    Result := Result + ' +' + IntToStr(lExtra);
-end;
-
 
 procedure TfrmMain.UpdateStatusText(const aText: string);
 begin
@@ -1487,43 +1406,18 @@ end;
 
 function TfrmMain.BuildRepoAccessibilityText(const aItem: TRepoListItem): string;
 var
-  lDirty, lObservation: string;
-  lHasFiles: Boolean;
+  lBadge: TRepoBadge;
+  lObservation: string;
 begin
   Result := aItem.DisplayPath;
-  if aItem.State = TRepoListItemState.rlisWaiting then
-    Exit(Result + '. ' + rsStatusWaiting);
-  lObservation := BuildObservationText(aItem.Status);
-  if lObservation <> '' then
-    Result := Result + '. ' + lObservation;
-  if Trim(aItem.Status.LastPullError) <> '' then
-    Result := Result + '. ' + rsBadgePullFailed;
-  if Trim(aItem.Status.LastPushError) <> '' then
-    Result := Result + '. ' + rsBadgePushFailed;
-  if aItem.Status.ScanFailed then
-    Exit(Result + '. ' + rsBadgeScanFailed);
-  Result := Result + '. ' + rsBadgeBranch + aItem.Status.Branch;
-  if aItem.Status.FetchFailed then
-    Result := Result + '. ' + rsBadgeFetchFailed
-  else if not aItem.Status.HasOrigin then
-    Result := Result + '. ' + rsBadgeNoOrigin
-  else if aItem.Status.Upstream = '' then
-    Result := Result + '. ' + rsBadgeNoUpstream
-  else if aItem.Status.UnrelatedHistory then
-    Result := Result + '. ' + rsBadgeUnrelatedHistory
-  else if aItem.Status.IsOutOfDate then
-    Result := Result + '. ' + rsBadgeBehind + IntToStr(aItem.Status.Behind)
-  else if aItem.Status.HasUnpushed then
-    Result := Result + '. ' + rsBadgeAhead + IntToStr(aItem.Status.Ahead)
-  else
-    Result := Result + '. ' + rsBadgeSyncOk;
-  if aItem.Status.SubmoduleNeedsMainFastForward and (not aItem.Status.UnrelatedHistory) then
-    Result := Result + '. ' + rsBadgeSubmoduleNoFastForward + aItem.Status.SubmoduleMainRemoteRef;
-  if aItem.Status.IsDirty then
+  if aItem.State = TRepoListItemState.rlisReady then
   begin
-    lDirty := BuildDirtyBadge(aItem.Status.DirtySummary, lHasFiles);
-    Result := Result + '. ' + lDirty;
+    lObservation := BuildObservationText(aItem.Status);
+    if lObservation <> '' then
+      Result := Result + '. ' + lObservation;
   end;
+  for lBadge in BuildRepoBadges(aItem) do
+    Result := Result + '. ' + lBadge.Caption;
 end;
 
 procedure TfrmMain.GetRepoActionRects(const aItem: TRepoListItem; const aCellRect: TRect;
@@ -1538,15 +1432,12 @@ begin
   lTop := aCellRect.Top + ((aCellRect.Height - 30) div 2);
   aMoreRect := Rect(lRight - 30, lTop, lRight, lTop + 30);
   lRight := aMoreRect.Left - 6;
-  if (aItem.State <> TRepoListItemState.rlisReady) or aItem.Status.IsCached or
-    aItem.Status.ScanFailed then
-    Exit;
-  if aItem.Status.IsDirty then
+  if TRepoListModel.AllowsAction(aItem, TRepoListAction.rlaPush) then
   begin
     aPushRect := Rect(lRight - 30, lTop, lRight, lTop + 30);
     lRight := aPushRect.Left - 6;
   end;
-  if aItem.Status.IsOutOfDate then
+  if TRepoListModel.AllowsAction(aItem, TRepoListAction.rlaPull) then
     aPullRect := Rect(lRight - 30, lTop, lRight, lTop + 30);
 end;
 
@@ -1560,6 +1451,7 @@ end;
 
 procedure TfrmMain.PrepareRepoPopup(const aRepoRoot: string);
 var
+  lItem: TRepoListItem;
   lStatus: TRepoStatus;
   lCanMutate, lCanPull, lCanPush: Boolean;
 begin
@@ -1570,8 +1462,11 @@ begin
   if fRepoStatusMap.TryGetValue(aRepoRoot, lStatus) then
   begin
     lCanMutate := not RepositoryJobBlocked and not lStatus.IsCached and not lStatus.ScanFailed;
-    lCanPull := lCanMutate and lStatus.IsOutOfDate and not lStatus.UnrelatedHistory;
-    lCanPush := lCanMutate and lStatus.IsDirty;
+    lItem := Default(TRepoListItem);
+    lItem.State := TRepoListItemState.rlisReady;
+    lItem.Status := lStatus;
+    lCanPull := lCanMutate and TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull);
+    lCanPush := lCanMutate and TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush);
     miRepoCommit.Visible := lStatus.IsDirty;
     miRepoFixSubmoduleMain.Visible := lStatus.SubmoduleNeedsMainFastForward;
     miRepoLastPullError.Visible := Trim(lStatus.LastPullError) <> '';
@@ -2023,8 +1918,7 @@ var
   lMoreRect: TRect;
   lTextRect: TRect;
   lBadgeRect: TRect;
-  lDirty: string;
-  lHasFiles: Boolean;
+  lBadge: TRepoBadge;
   lBadgeX: Integer;
   lBadgeRight: Integer;
   lTextColor: TColor;
@@ -2107,41 +2001,8 @@ begin
     aTargetCanvas.Font.Style := [];
     lBadgeX := aCellRect.Left + 16;
     lBadgeRight := lTextRect.Right;
-    if lItem.State = TRepoListItemState.rlisWaiting then
-      DrawBadge(rsStatusWaiting, False)
-    else begin
-      if Trim(lItem.Status.LastPullError) <> '' then
-        DrawBadge(rsBadgePullFailed, True);
-      if Trim(lItem.Status.LastPushError) <> '' then
-        DrawBadge(rsBadgePushFailed, True);
-      if lItem.Status.ScanFailed then
-        DrawBadge(rsBadgeScanFailed, True)
-      else begin
-        DrawBadge(rsBadgeBranch + lItem.Status.Branch, False);
-        if lItem.Status.FetchFailed then
-          DrawBadge(rsBadgeFetchFailed, True)
-        else if not lItem.Status.HasOrigin then
-          DrawBadge(rsBadgeNoOrigin, True)
-        else if lItem.Status.Upstream = '' then
-          DrawBadge(rsBadgeNoUpstream, True)
-        else if lItem.Status.UnrelatedHistory then
-          DrawBadge(rsBadgeUnrelatedHistory, True)
-        else if lItem.Status.IsOutOfDate then
-          DrawBadge(rsBadgeBehind + IntToStr(lItem.Status.Behind), True)
-        else if lItem.Status.HasUnpushed then
-          DrawBadge(rsBadgeAhead + IntToStr(lItem.Status.Ahead), True)
-        else
-          DrawBadge(rsBadgeSyncOk, False);
-        if lItem.Status.SubmoduleNeedsMainFastForward and
-          (not lItem.Status.UnrelatedHistory) then
-          DrawBadge(rsBadgeSubmoduleNoFastForward + lItem.Status.SubmoduleMainRemoteRef, True);
-        if lItem.Status.IsDirty then
-        begin
-          lDirty := BuildDirtyBadge(lItem.Status.DirtySummary, lHasFiles);
-          DrawBadge(lDirty, True);
-        end;
-      end;
-    end;
+    for lBadge in BuildRepoBadges(lItem) do
+      DrawBadge(lBadge.Caption, lBadge.Alert);
 
     DrawAction(lPullRect, 1, 1);
     DrawAction(lPushRect, 2, 2);
@@ -2356,12 +2217,42 @@ begin
   ExecuteRepoAction(lAction, fPopupRepoRoot);
 end;
 
+function TfrmMain.BuildRealignConfirmation(const aStatus: TRepoStatus): string;
+var
+  lBranchName, lCommits, lDirty, lError: string;
+  lArgs: TArray<string>;
+  lResult: TGitResult;
+  lCount: Integer;
+begin
+  lBranchName := aStatus.SubmoduleMainRemoteRef.Substring(
+    aStatus.SubmoduleMainRemoteRef.IndexOf('/') + 1);
+  // "reset --hard" moves HEAD and "checkout -B" moves the local main branch; count what either leaves behind.
+  lArgs := ['rev-list', '--count', 'HEAD'];
+  if fGit.TryRunGit(aStatus.RepoRoot, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + lBranchName],
+    lResult, lError) and (lResult.ExitCode = 0) then
+    lArgs := lArgs + ['refs/heads/' + lBranchName];
+  lArgs := lArgs + ['^' + aStatus.SubmoduleMainRemoteRef, '--'];
+  if not (fGit.TryRunGit(aStatus.RepoRoot, lArgs, lResult, lError) and (lResult.ExitCode = 0) and
+    TryStrToInt(Trim(lResult.OutputText), lCount)) then
+    lCommits := rsRealignUnknownCommits
+  else if lCount = 0 then
+    lCommits := rsRealignNoCommits
+  else if lCount = 1 then
+    lCommits := rsRealignOneCommit
+  else
+    lCommits := Format(rsRealignCommitsFmt, [lCount]);
+  if aStatus.IsDirty then
+    lDirty := rsRealignDirty
+  else
+    lDirty := rsRealignNotDirty;
+  Result := Format(rsFixSubmoduleConfirm, [aStatus.SubmoduleMainRemoteRef, lBranchName,
+    aStatus.SubmoduleMainRemoteRef, lCommits, lDirty]);
+end;
+
 procedure TfrmMain.ExecuteRepoAction(const aAction: TRepoAction; const aRepoRoot: string);
 var
   lMsg: string;
   lStatus: TRepoStatus;
-  lBranchName: string;
-  lSlashPos: Integer;
 begin
   if (aAction <> TRepoAction.raOpenFolder) and RepositoryJobBlocked then
     Exit;
@@ -2403,13 +2294,7 @@ begin
       MessageDlg(rsFixSubmoduleMissingRef, mtWarning, [mbOK], 0);
       Exit;
     end;
-    lSlashPos := lStatus.SubmoduleMainRemoteRef.IndexOf('/');
-    if lSlashPos < 0 then
-      lBranchName := lStatus.SubmoduleMainRemoteRef
-    else
-      lBranchName := lStatus.SubmoduleMainRemoteRef.Substring(lSlashPos + 1);
-    if MessageDlg(Format(rsFixSubmoduleConfirm, [lStatus.SubmoduleMainRemoteRef, lBranchName,
-      lStatus.SubmoduleMainRemoteRef]), mtWarning, [mbYes, mbNo], 0) <> mrYes then
+    if MessageDlg(BuildRealignConfirmation(lStatus), mtWarning, [mbYes, mbNo], 0) <> mrYes then
       Exit;
     RunRepoAction(aAction, aRepoRoot, lStatus.SubmoduleMainRemoteRef);
     Exit;

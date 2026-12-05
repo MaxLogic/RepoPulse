@@ -20,6 +20,7 @@ uses
   UMainForm in '..\src\UMainForm.pas' {frmMain},
   UModels in '..\src\UModels.pas',
   UPathRules in '..\src\UPathRules.pas',
+  URepoBadges in '..\src\URepoBadges.pas',
   URepoCache in '..\src\URepoCache.pas',
   URepoScanner in '..\src\URepoScanner.pas',
   URepositoryExclusionsDialog in '..\src\URepositoryExclusionsDialog.pas' {RepositoryExclusionsDialog},

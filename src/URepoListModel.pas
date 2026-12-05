@@ -36,7 +36,6 @@ type
     function CompareItemIndices(const aLeft, aRight: Integer): Integer;
     function HasAttentionProblem(const aStatus: TRepoStatus): Boolean;
     procedure InsertVisibleSorted(const aItemIndex: Integer);
-    function MatchesAction(const aItem: TRepoListItem; const aAction: TRepoListAction): Boolean;
     function MatchesFilter(const aItem: TRepoListItem; const aFilter: TRepoListFilter): Boolean;
     procedure RebuildVisible;
   public
@@ -59,12 +58,17 @@ type
     function HasVisibleAction(const aAction: TRepoListAction): Boolean;
     function VisibleRoots: TArray<string>;
     function VisibleActionRoots(const aAction: TRepoListAction): TArray<string>;
+    // The single Pull/Push eligibility rule: offer an action only when it can succeed.
+    class function AllowsAction(const aItem: TRepoListItem; const aAction: TRepoListAction): Boolean; static;
   end;
 
 implementation
 
 uses
   AutoFree;
+
+const
+  cDetachedBranch = '(detached)';
 
 procedure TRepoListModel.ReconcileInventory(const aCommittedRoots: TArray<string>);
 var
@@ -379,7 +383,7 @@ begin
     for i := 0 to fVisible.Count - 1 do
     begin
       lItem := fItems[fVisible[i]];
-      if MatchesAction(lItem, aAction) then
+      if AllowsAction(lItem, aAction) then
         lRoots.Add(lItem.RepoRoot);
     end;
     Result := lRoots.ToArray;
@@ -394,23 +398,24 @@ var
 begin
   for i := 0 to fVisible.Count - 1 do
   begin
-    if MatchesAction(fItems[fVisible[i]], aAction) then
+    if AllowsAction(fItems[fVisible[i]], aAction) then
       Exit(True);
   end;
   Result := False;
 end;
 
-function TRepoListModel.MatchesAction(const aItem: TRepoListItem;
+class function TRepoListModel.AllowsAction(const aItem: TRepoListItem;
   const aAction: TRepoListAction): Boolean;
 begin
   if (aItem.State <> TRepoListItemState.rlisReady) or aItem.Status.IsCached or
-    aItem.Status.ScanFailed then
+    aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory then
     Exit(False);
   case aAction of
     TRepoListAction.rlaPull:
-      Result := aItem.Status.IsOutOfDate and (not aItem.Status.UnrelatedHistory);
+      Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0);
     TRepoListAction.rlaPush:
-      Result := aItem.Status.IsDirty;
+      Result := (aItem.Status.Ahead > 0) and (aItem.Status.Behind = 0) and
+        (aItem.Status.Upstream <> '') and not SameText(aItem.Status.Branch, cDetachedBranch);
   else
     Result := False;
   end;
@@ -452,7 +457,7 @@ begin
     TRepoListFilter.rlfDirty:
       Result := aItem.Status.IsDirty;
     TRepoListFilter.rlfDetached:
-      Result := SameText(aItem.Status.Branch, '(detached)');
+      Result := SameText(aItem.Status.Branch, cDetachedBranch);
     TRepoListFilter.rlfNoIssues:
       Result := not HasAttentionProblem(aItem.Status);
     TRepoListFilter.rlfAll:

@@ -29,8 +29,12 @@ type
     procedure ApplyExclusionsForTest(const aPatterns: TArray<string>);
     function SelectedRootForTest: string;
     procedure FocusRootForTest(const aRepoRoot: string);
+    procedure FocusRootAfterRefreshForTest(const aRepoRoot: string);
     function SharedCacheForTest: TRepoCache;
     function HasMutationGlyphForTest(const aStatus: TRepoStatus): Boolean;
+    procedure GlyphsForTest(const aStatus: TRepoStatus; out aPull, aPush: Boolean);
+    function RealignConfirmationForTest(const aStatus: TRepoStatus): string;
+    procedure FinishStartupForTest;
     procedure PerformActionForTest(const aRequest: TRepoActionRequest);
     procedure AddStatusForTest(const aStatus: TRepoStatus);
     procedure HandleEventForTest(const aEvent: TUiEvent);
@@ -155,6 +159,18 @@ type
     procedure RepositoryPopup_OffersTortoiseGitLogWhenInstalled;
     [Test]
     procedure RepositoryPopup_OffersPullAndPushForEligibleRow;
+    [TestCase('Clean ahead 2', '2,0,False,False,main,False,True')]
+    [TestCase('Dirty only', '0,0,True,False,main,False,False')]
+    [TestCase('Diverged', '1,1,False,False,main,False,False')]
+    [TestCase('Detached behind 3', '0,3,False,False,(detached),True,False')]
+    [TestCase('Restored ahead', '1,0,False,True,main,False,False')]
+    procedure RowActions_GlyphsPopupAndBulkAgree(const aAhead, aBehind: Integer;
+      const aDirty, aCached: Boolean; const aBranch: string; const aPull, aPush: Boolean);
+    [TestCase('Same ref as upstream', 'origin/main,False')]
+    [TestCase('Other ref', 'origin/master,True')]
+    procedure Diverged_ShowsOneBadgeInRowText(const aMainRef: string; const aWarns: Boolean);
+    [Test]
+    procedure Realign_ConfirmationNamesDiscardedCommitsAndUncommittedChanges;
     [Test]
     procedure RepositoryPopup_OffersLastOperationErrors;
     [Test]
@@ -376,6 +392,14 @@ begin
     lNode := RepoTree.GetNextSibling(lNode);
   end;
   Assert.Fail('Repository row is not visible: ' + aRepoRoot);
+end;
+
+procedure TTestMainForm.FocusRootAfterRefreshForTest(const aRepoRoot: string);
+begin
+  // Streamed results reach the tree on a later timer tick.
+  TThread.Sleep(110);
+  tmrUiTimer(nil);
+  FocusRootForTest(aRepoRoot);
 end;
 
 function TTestMainForm.SelectedRootForTest: string;
@@ -615,6 +639,14 @@ end;
 
 function TTestMainForm.HasMutationGlyphForTest(const aStatus: TRepoStatus): Boolean;
 var
+  lPull, lPush: Boolean;
+begin
+  GlyphsForTest(aStatus, lPull, lPush);
+  Result := lPull or lPush;
+end;
+
+procedure TTestMainForm.GlyphsForTest(const aStatus: TRepoStatus; out aPull, aPush: Boolean);
+var
   lItem: TRepoListItem;
   lPull, lPush, lMore: TRect;
 begin
@@ -622,7 +654,27 @@ begin
   lItem.State := TRepoListItemState.rlisReady;
   lItem.Status := aStatus;
   GetRepoActionRects(lItem, Rect(0, 0, 800, 72), lPull, lPush, lMore);
-  Result := not IsRectEmpty(lPull) or not IsRectEmpty(lPush);
+  aPull := not IsRectEmpty(lPull);
+  aPush := not IsRectEmpty(lPush);
+end;
+
+function TTestMainForm.RealignConfirmationForTest(const aStatus: TRepoStatus): string;
+begin
+  Result := BuildRealignConfirmation(aStatus);
+end;
+
+procedure TTestMainForm.FinishStartupForTest;
+var
+  lWatch: TStopwatch;
+begin
+  lWatch := TStopwatch.StartNew;
+  repeat
+    tmrUiTimer(nil);
+    if btnScan.Enabled then
+      Break;
+    TThread.Sleep(10);
+  until lWatch.ElapsedMilliseconds >= 8000;
+  Assert.IsTrue(btnScan.Enabled, 'Repository actions need completed startup');
 end;
 
 procedure TUiFormTests.InlineActions_RequireFreshStatus(const aMode: Integer);
@@ -633,8 +685,10 @@ begin
   lForm := TTestMainForm.Create(nil);
   try
     lStatus := Default(TRepoStatus);
+    lStatus.Branch := 'main';
     lStatus.IsDirty := True;
     lStatus.IsOutOfDate := True;
+    lStatus.Behind := 1;
     lStatus.IsCached := aMode = 1;
     lStatus.ScanFailed := aMode = 2;
     Assert.AreEqual(aMode = 0, lForm.HasMutationGlyphForTest(lStatus),
@@ -962,7 +1016,7 @@ var
   g: TGarbos;
   lCache: TRepoCache;
   lForm: TTestMainForm;
-  lStatus: TRepoStatus;
+  lStatus, lAhead: TRepoStatus;
   lRoot, lPath, lError, lPreviousCachePath: string;
   lRoots: TArray<string>;
   lWatch: TStopwatch;
@@ -988,11 +1042,21 @@ begin
       lStatus.Branch := 'main';
       lStatus.IsDirty := True;
       lStatus.IsOutOfDate := True;
+      lStatus.Behind := 1;
+      lStatus.Upstream := 'origin/main';
       lStatus.HasProblem := True;
       lStatus.SubmoduleNeedsMainFastForward := True;
       lStatus.IsCached := aCached;
       lStatus.ScanFailed := aFailed;
       lForm.AddStatusForTest(lStatus);
+      // Pull and Push exclude each other for one repository (RP-061), so a second one is ahead.
+      lAhead := lStatus;
+      lAhead.RepoRoot := 'Z:\Unavailable\SavedAheadRepo';
+      lAhead.IsOutOfDate := False;
+      lAhead.Behind := 0;
+      lAhead.Ahead := 1;
+      lAhead.HasUnpushed := True;
+      lForm.AddStatusForTest(lAhead);
       lWatch := TStopwatch.StartNew;
       repeat
         lForm.tmrUiTimer(nil);
@@ -1015,6 +1079,9 @@ begin
         'Analysis must remain available. Ready=%s rows=%d selected=%s rules=%d log=%s',
         [BoolToStr(lForm.btnScan.Enabled, True), lForm.RepoTree.RootNodeCount,
         lForm.SelectedRootForTest, Length(lForm.FolderPane.Rules), lForm.memLog.Text]));
+      lAhead.IsCached := False;
+      lAhead.ScanFailed := False;
+      lForm.AddStatusForTest(lAhead);
       lStatus.IsCached := False;
       lStatus.ScanFailed := False;
       lForm.AddStatusForTest(lStatus);
@@ -1024,6 +1091,7 @@ begin
       Assert.AreEqual(lStatus.RepoRoot, lForm.SelectedRootForTest, 'Refresh must keep the focused row');
       Assert.IsTrue(lForm.btnPullVisible.Enabled, 'Fresh status must enable bulk Pull');
       Assert.IsTrue(lForm.btnPushVisible.Enabled, 'Fresh status must enable bulk Push');
+      Assert.IsTrue(lForm.miRepoPull.Enabled, 'Fresh behind status must enable popup Pull');
       Assert.IsTrue(lForm.miRepoCommit.Enabled, 'Fresh status must enable Commit');
       Assert.IsTrue(lForm.miRepoFixSubmoduleMain.Enabled, 'Fresh status must enable the corrective action');
     finally
@@ -2186,14 +2254,35 @@ begin
     lStatus := Default(TRepoStatus);
     lStatus.RepoRoot := 'C:\Repositories\Action State';
     lStatus.Branch := 'main';
+    lStatus.Upstream := 'origin/main';
     lStatus.IsOutOfDate := True;
+    lStatus.Behind := 3;
     lStatus.IsDirty := True;
     lStatus.HasProblem := True;
     lForm.AddStatusForTest(lStatus);
+    lForm.FocusRootAfterRefreshForTest(lStatus.RepoRoot);
     lForm.RepoActionsPopup(nil);
     Assert.IsTrue(lPull.Enabled, 'A fresh behind repository can Pull');
-    Assert.IsTrue(lPush.Enabled, 'A fresh dirty repository can Push');
+    Assert.IsFalse(lPush.Enabled, 'Uncommitted changes alone never enable Push (RP-061)');
 
+    lStatus.IsOutOfDate := False;
+    lStatus.Behind := 0;
+    lStatus.Ahead := 2;
+    lStatus.HasUnpushed := True;
+    lForm.AddStatusForTest(lStatus);
+    lForm.RepoActionsPopup(nil);
+    Assert.IsFalse(lPull.Enabled, 'An ahead repository has nothing to Pull');
+    Assert.IsTrue(lPush.Enabled, 'A fresh ahead repository can Push');
+
+    lStatus.IsOutOfDate := True;
+    lStatus.Behind := 1;
+    lForm.AddStatusForTest(lStatus);
+    lForm.RepoActionsPopup(nil);
+    Assert.IsFalse(lPull.Enabled, 'A diverged repository cannot fast-forward');
+    Assert.IsFalse(lPush.Enabled, 'A diverged repository cannot Push');
+
+    lStatus.IsOutOfDate := False;
+    lStatus.Behind := 0;
     lStatus.IsCached := True;
     lForm.AddStatusForTest(lStatus);
     lForm.RepoActionsPopup(nil);
@@ -2212,9 +2301,11 @@ begin
     lForm.AddStatusForTest(lStatus);
     lForm.RepoActionsPopup(nil);
     Assert.IsFalse(lPull.Enabled, 'Unrelated history cannot authorize Pull');
+    Assert.IsFalse(lPush.Enabled, 'Unrelated history cannot authorize Push');
 
     lStatus.UnrelatedHistory := False;
-    lStatus.IsOutOfDate := False;
+    lStatus.Ahead := 0;
+    lStatus.HasUnpushed := False;
     lStatus.IsDirty := False;
     lForm.AddStatusForTest(lStatus);
     lForm.RepoActionsPopup(nil);
@@ -2222,6 +2313,112 @@ begin
     Assert.IsFalse(lPush.Enabled, 'A clean repository has no pending Push');
   finally
     lForm.Free;
+  end;
+end;
+
+procedure TUiFormTests.RowActions_GlyphsPopupAndBulkAgree(const aAhead, aBehind: Integer;
+  const aDirty, aCached: Boolean; const aBranch: string; const aPull, aPush: Boolean);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lStatus: TRepoStatus;
+  lPullGlyph, lPushGlyph: Boolean;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.FinishStartupForTest;
+  lStatus := Default(TRepoStatus);
+  lStatus.RepoRoot := 'C:\Repositories\Row Actions';
+  lStatus.Branch := aBranch;
+  if aBranch <> '(detached)' then
+    lStatus.Upstream := 'origin/main';
+  lStatus.Ahead := aAhead;
+  lStatus.Behind := aBehind;
+  lStatus.HasUnpushed := aAhead > 0;
+  lStatus.IsOutOfDate := aBehind > 0;
+  lStatus.IsDirty := aDirty;
+  lStatus.IsCached := aCached;
+  lStatus.HasProblem := True;
+  lForm.AddStatusForTest(lStatus);
+  lForm.FocusRootAfterRefreshForTest(lStatus.RepoRoot);
+  lForm.RepoActionsPopup(nil);
+  lForm.GlyphsForTest(lStatus, lPullGlyph, lPushGlyph);
+  Assert.AreEqual(aPull, lPullGlyph, 'Pull glyph');
+  Assert.AreEqual(aPush, lPushGlyph, 'Push glyph');
+  Assert.AreEqual(aPull, lForm.miRepoPull.Enabled, 'Popup Pull');
+  Assert.AreEqual(aPush, lForm.miRepoPush.Enabled, 'Popup Push');
+  Assert.AreEqual(aPull, lForm.btnPullVisible.Enabled, 'Pull all');
+  Assert.AreEqual(aPush, lForm.btnPushVisible.Enabled, 'Push all');
+  if aDirty then
+    Assert.IsTrue(lForm.miRepoCommit.Visible and lForm.miRepoCommit.Enabled, 'Commit stays offered');
+end;
+
+procedure TUiFormTests.Diverged_ShowsOneBadgeInRowText(const aMainRef: string; const aWarns: Boolean);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lStatus: TRepoStatus;
+  lText: string;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lStatus := Default(TRepoStatus);
+  lStatus.RepoRoot := 'C:\Repositories\Diverged Repo';
+  lStatus.Branch := 'main';
+  lStatus.HasOrigin := True;
+  lStatus.Upstream := 'origin/main';
+  lStatus.Ahead := 1;
+  lStatus.Behind := 1;
+  lStatus.HasUnpushed := True;
+  lStatus.IsOutOfDate := True;
+  lStatus.HasProblem := True;
+  lStatus.SubmoduleMainRemoteRef := aMainRef;
+  lStatus.SubmoduleNeedsMainFastForward := True;
+  lForm.AddStatusForTest(lStatus);
+  lForm.FocusRootAfterRefreshForTest(lStatus.RepoRoot);
+  lText := lForm.RepoTree.Text[lForm.RepoTree.FocusedNode, 0];
+  Assert.Contains(lText, 'Diverged: 1 ahead, 1 behind');
+  Assert.IsFalse(lText.Contains('Behind:'), lText);
+  Assert.IsFalse(lText.Contains('Ahead:'), lText);
+  Assert.AreEqual(aWarns, lText.Contains('No fast-forward to ' + aMainRef), lText);
+end;
+
+procedure TUiFormTests.Realign_ConfirmationNamesDiscardedCommitsAndUncommittedChanges;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lGit: TGitClient;
+  lStatus: TRepoStatus;
+  lRepo, lText: string;
+begin
+  lRepo := TPath.Combine(TPath.GetTempPath, 'RepoPulseRealign-' + TPath.GetRandomFileName);
+  ForceDirectories(lRepo);
+  try
+    GC(lGit, TGitClient.Create, g);
+    RunFixtureGit(lGit, lRepo, ['init', '--initial-branch=main']);
+    RunFixtureGit(lGit, lRepo, ['config', 'user.name', 'RepoPulse Test']);
+    RunFixtureGit(lGit, lRepo, ['config', 'user.email', 'repopulse@example.invalid']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'published']);
+    RunFixtureGit(lGit, lRepo, ['update-ref', 'refs/remotes/origin/main', 'HEAD']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'local one']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'local two']);
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lStatus := Default(TRepoStatus);
+    lStatus.RepoRoot := lRepo;
+    lStatus.SubmoduleMainRemoteRef := 'origin/main';
+    lStatus.IsDirty := True;
+    lText := lForm.RealignConfirmationForTest(lStatus);
+    Assert.Contains(lText, '2 local commits will be discarded');
+    Assert.Contains(lText, 'Uncommitted changes will be lost');
+    // The local main branch is reset too, even when HEAD is elsewhere.
+    RunFixtureGit(lGit, lRepo, ['checkout', '--detach', 'refs/remotes/origin/main']);
+    lStatus.IsDirty := False;
+    lText := lForm.RealignConfirmationForTest(lStatus);
+    Assert.Contains(lText, '2 local commits will be discarded');
+    Assert.Contains(lText, 'no uncommitted changes');
+  finally
+    // Git marks object files read-only.
+    for var lFile in TDirectory.GetFiles(lRepo, '*', TSearchOption.soAllDirectories) do
+      SetFileAttributes(PChar(lFile), FILE_ATTRIBUTE_NORMAL);
+    TDirectory.Delete(lRepo, True);
   end;
 end;
 
