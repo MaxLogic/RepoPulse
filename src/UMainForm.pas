@@ -11,7 +11,7 @@ uses
   Vcl.VirtualImageList,
   AdvTypes, VirtualTrees, VirtualTrees.Accessibility,
   AutoFree, AutoHourGlass, CancelToken, MaxLogic.ApplicationMessageManager, MaxLogic.Logger,
-  UAppSettings, UBoundedParallel, UBulkActionResults, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
+  UAppSettings, UBoundedParallel, UBulkActionResults, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
   UPathRules, URepoBadges, URepoCache, URepoListModel, URepoPathDisplay, URepoScanner, URepositoryAccessibility,
   URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp,
   UTextDetailsDialog, UTortoiseGit, UUiEventQueue;
@@ -364,8 +364,7 @@ const
   rsFetch = 'Fetch';
   rsFixSubmoduleMain = 'Realign branch to remote main';
   rsOpenFolder = 'Open folder';
-  rsCommitPrompt = 'Commit message:';
-  rsCommitTitle = 'Commit';
+  rsCommitMenu = 'Commit...';
   rsInvalidInput = 'Invalid input: ';
   rsErrMaxDepthNumber = 'MaxDepth must be a number';
   rsErrMaxDepthRange = 'MaxDepth must be >= 0';
@@ -485,7 +484,7 @@ begin
   btnPushVisible.Hint := rsPushVisibleHint;
   cboTargetName.Hint := rsSearchFilterHint;
   cboStatusFilter.Hint := rsStatusFilterHint;
-  miRepoCommit.Caption := rsCommit;
+  miRepoCommit.Caption := rsCommitMenu;
   miRepoFetch.Caption := rsFetch;
   miRepoPull.Caption := rsPull;
   miRepoPush.Caption := rsPush;
@@ -2329,6 +2328,7 @@ var
   lError: string;
   lMsg: string;
   lRealign: TRealignState;
+  lCommitted: Boolean;
   lRequest: TRepoActionRequest;
   lStatus: TRepoStatus;
 begin
@@ -2350,10 +2350,23 @@ begin
   end;
   if aAction = TRepoAction.raCommit then
   begin
-    lMsg := '';
-    if not InputQuery(rsCommitTitle, rsCommitPrompt, lMsg) then
-      Exit;
-    RunRepoAction(aAction, aRepoRoot, lMsg);
+    lError := '';
+    BeginActionBusy;
+    try
+      lCommitted := TfrmCommitDialog.Execute(Self, fGit, aRepoRoot, lError);
+    finally
+      EndActionBusy;
+      SelectRepoRoot(aRepoRoot);
+      if RepoTree.CanFocus then
+        RepoTree.SetFocus;
+    end;
+    if lCommitted then
+    begin
+      if lError <> '' then
+        MessageDlg(lError, mtWarning, [mbOK], 0);
+      RunRepoAction(TRepoAction.raRescan, aRepoRoot, '');
+    end else if lError <> '' then
+      ShowImmediateActionError(Format(rsActionFailedTitleFmt, [rsCommit, aRepoRoot]), lError);
     Exit;
   end;
 

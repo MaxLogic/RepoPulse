@@ -2647,7 +2647,7 @@ object frmMain: TfrmMain
     Top = 16
     OnPopup = RepoActionsPopup
     object miRepoCommit: TMenuItem
-      Caption = 'Commit'
+      Caption = 'Commit...'
       OnClick = RepoMenuClick
     end
     object miRepoFetch: TMenuItem
