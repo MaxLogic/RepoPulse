@@ -200,6 +200,8 @@ type
     fCommitDialogOpen: Boolean;
     fValidatingSettings: Boolean;
     fArrangingToolbar: Boolean;
+    fStatusMessage: string;
+    fStatusAdvice: string;
     fCacheFilePath: string;
     fCancelToken: iCancelToken;
     fActionThreads: TList<TThread>;
@@ -249,6 +251,10 @@ type
     function EmptyListText(const aCause: TEmptyListCause): string;
     procedure UpdateEmptyListMessage;
     procedure FitEmptyListMessage;
+    function StatusJobActive: Boolean;
+    function FilterListOpen: Boolean;
+    procedure ForgetStatusMessage;
+    procedure ShowStatus;
     procedure UpdateExclusionsCaption;
     procedure StartScan;
     function CreateDiscoveryRequest: TRepositoryOperationRequest;
@@ -812,6 +818,7 @@ var
 begin
   if fShuttingDown or (fRepoListModel = nil) then
     Exit;
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fSettings.FolderSelectionRules := FolderPane.Rules;
@@ -1075,15 +1082,54 @@ begin
   Result := BuildRelativeRepoPath(aRepoRoot, SelectedFolderRoots(FolderPane.Rules));
 end;
 
+// The latest message; the empty-list advice may follow it (see UpdateEmptyListMessage).
 procedure TfrmMain.UpdateStatusText(const aText: string);
 begin
-  stsMain.SimpleText := aText;
+  fStatusMessage := aText;
+  ShowStatus;
+end;
+
+// The status bar reads the latest message, then the advice for an empty list. With neither, it counts the rows.
+procedure TfrmMain.ShowStatus;
+var
+  lText: string;
+begin
+  if (fStatusMessage = '') and (fStatusAdvice = '') then
+  begin
+    if (fRepoListModel <> nil) and (fRepoListModel.Count > 0) then
+      lText := Format(rsVisibleRepositoryCount, [fRepoListModel.VisibleCount, fRepoListModel.Count])
+    else
+      lText := rsStatusReady;
+  end else if fStatusAdvice = '' then
+    lText := fStatusMessage
+  else if fStatusMessage = '' then
+    lText := fStatusAdvice
+  else if CharInSet(fStatusMessage[Length(fStatusMessage)], ['.', '!', '?']) then
+    lText := fStatusMessage + ' ' + fStatusAdvice
+  else
+    lText := fStatusMessage + '. ' + fStatusAdvice;
+  if stsMain.SimpleText <> lText then
+    stsMain.SimpleText := lText;
+end;
+
+// A running repository job or bulk action keeps its progress in the status bar, and its summary when it ends.
+function TfrmMain.StatusJobActive: Boolean;
+begin
+  Result := ((fScanThread <> nil) and not fOperationTerminalReceived) or fBulkActionRunning;
+end;
+
+// After the user changes what the list shows, an older message no longer describes it.
+procedure TfrmMain.ForgetStatusMessage;
+begin
+  if not StatusJobActive then
+    fStatusMessage := '';
 end;
 
 procedure TfrmMain.ApplyStatusFilter;
 var
   lSelectedRoot: string;
 begin
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fRepoListModel.SetFilter(TRepoListFilter(Ord(fStatusFilter)));
@@ -1099,6 +1145,7 @@ var
 begin
   if fRepoListModel = nil then
     Exit;
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fRepoListModel.SetSearchQuery(cboTargetName.Text);
@@ -1112,6 +1159,7 @@ procedure TfrmMain.ApplyRepositoryExclusions(const aPatterns: TArray<string>);
 var
   lSelectedRoot: string;
 begin
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fSettings.RepositoryExclusions := Copy(aPatterns);
@@ -1149,6 +1197,7 @@ procedure TfrmMain.btnClearFiltersClick(Sender: TObject);
 var
   lSelectedRoot: string;
 begin
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   cboTargetName.Text := '';
@@ -1209,11 +1258,6 @@ begin
     cboStatusFilter.ItemIndex := 0;
   UpdateSearchFilterCaption(fRepoListModel.VisibleCount, fRepoListModel.Count,
     fRepoListModel.Count > 0);
-  if EmptyListCause = TEmptyListCause.elcAllHidden then
-    UpdateStatusText(EmptyListText(TEmptyListCause.elcAllHidden))
-  else if stsMain.SimpleText.StartsWith(rsNoMatchingPrefix) then
-    UpdateStatusText(Format(rsVisibleRepositoryCount,
-      [fRepoListModel.VisibleCount, fRepoListModel.Count]));
   UpdateEmptyListMessage;
 end;
 
@@ -1254,6 +1298,8 @@ begin
   end;
 end;
 
+// The one owner of the empty-list advice: the message in the list area and its copy in the status bar change together
+// on every transition (folders, filters, exclusions, rows arriving, a job starting or ending).
 procedure TfrmMain.UpdateEmptyListMessage;
 var
   lCause: TEmptyListCause;
@@ -1264,6 +1310,7 @@ begin
     Exit;
   lCause := EmptyListCause;
   lVisible := lCause <> TEmptyListCause.elcNone;
+  lText := '';
   if lVisible then
   begin
     lText := EmptyListText(lCause);
@@ -1273,15 +1320,21 @@ begin
       FitEmptyListMessage;
     end;
   end;
-  if lblEmptyList.Visible = lVisible then
-    Exit;
-  // A hidden control cannot keep focus; hand it to the list the message described.
-  if (not lVisible) and (ActiveControl = lblEmptyList) then
-    FocusIfPossible(RepoTree);
-  lblEmptyList.TabStop := lVisible;
-  lblEmptyList.Visible := lVisible;
-  if lVisible then
-    FitEmptyListMessage;
+  if lblEmptyList.Visible <> lVisible then
+  begin
+    // A hidden control cannot keep focus; hand it to the list the message described.
+    if (not lVisible) and (ActiveControl = lblEmptyList) then
+      FocusIfPossible(RepoTree);
+    lblEmptyList.TabStop := lVisible;
+    lblEmptyList.Visible := lVisible;
+    if lVisible then
+      FitEmptyListMessage;
+  end;
+  if StatusJobActive then
+    fStatusAdvice := ''
+  else
+    fStatusAdvice := lText;
+  ShowStatus;
 end;
 
 procedure TfrmMain.FitEmptyListMessage;
@@ -1530,7 +1583,7 @@ begin
   // Plain text a screen reader reads on demand; unchanged text is not set again.
   if lblScanActivity.Caption <> aText then
     lblScanActivity.Caption := aText;
-  if stsMain.SimpleText <> aText then
+  if fStatusMessage <> aText then
     UpdateStatusText(aText);
 end;
 
@@ -1924,8 +1977,6 @@ begin
         UpdateStatusText(aEvent.Text);
         UpdateBulkActionButtons;
         UpdateStatusFilterItems;
-        if EmptyListCause in [TEmptyListCause.elcNoFolderIncluded, TEmptyListCause.elcNoRepositoriesKnown] then
-          UpdateStatusText(aEvent.Text + '. ' + EmptyListText(EmptyListCause));
       end;
     TUiEventKind.uekLog:
       begin
@@ -3095,6 +3146,9 @@ begin
   lActive := Screen.ActiveForm;
   if (lActive <> nil) and (lActive <> Self) and (fsModal in lActive.FormState) then
     Exit;
+  // An open filter list owns the keyboard: nothing starts, focus stays and the list stays open.
+  if FilterListOpen then
+    Exit;
   if (aKey = VK_F5) and (aShift = []) then
   begin
     aKey := 0;
@@ -3105,6 +3159,12 @@ begin
     aKey := 0;
     MoveFocusBetweenPanes(ssShift in aShift);
   end;
+end;
+
+function TfrmMain.FilterListOpen: Boolean;
+begin
+  Result := (cboTargetName.HandleAllocated and cboTargetName.DroppedDown) or
+    (cboStatusFilter.HandleAllocated and cboStatusFilter.DroppedDown);
 end;
 
 procedure TfrmMain.MoveFocusBetweenPanes(const aBackward: Boolean);
