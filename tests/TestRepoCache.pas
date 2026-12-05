@@ -6,7 +6,7 @@ uses
   System.Classes, System.IOUtils, System.SysUtils, System.Threading,
 
   AutoFree, DUnitX.TestFramework,
-  UModels, URepoCache;
+  UModels, URepoCache, URepoListModel;
 
 type
   [TestFixture]
@@ -29,6 +29,10 @@ type
     procedure EnsureLoaded_PreservesPendingObservations;
     [Test]
     procedure Snapshot_RoundTripsUnavailableRootAndFetchMetadata;
+    [Test]
+    procedure Snapshot_OldVersionWithoutFallbackFieldLoads;
+    [Test]
+    procedure Snapshot_FallbackBehindOnlyStaysOutOfSafePull;
     [Test]
     procedure Snapshot_FailedAnalysisRetainsObservationAndRecovers;
     [Test]
@@ -354,6 +358,67 @@ begin
   end;
 end;
 
+procedure TRepoCacheTests.Snapshot_FallbackBehindOnlyStaysOutOfSafePull;
+const
+  cRoot = 'Z:\Unavailable\Feature';
+var
+  g: TGarbos;
+  lCache, lLoaded: TRepoCache;
+  lModel: TRepoListModel;
+  lPath, lError: string;
+  lStatus: TRepoStatus;
+begin
+  GC(lCache, TRepoCache.Create, g);
+  GC(lLoaded, TRepoCache.Create, g);
+  GC(lModel, TRepoListModel.Create, g);
+  lPath := TPath.GetTempFileName;
+  try
+    lStatus := Default(TRepoStatus);
+    lStatus.RepoRoot := cRoot;
+    lStatus.Branch := 'feature';
+    lStatus.Upstream := 'origin/main';
+    lStatus.UpstreamIsFallback := True;
+    lStatus.HasOrigin := True;
+    lStatus.CanCompare := True;
+    lStatus.Behind := 1;
+    lCache.StoreStatus(lStatus, '2026-09-19T12:34:56Z');
+    Assert.IsTrue(lCache.SaveToFile(lPath, 3600, lError), lError);
+    Assert.IsTrue(lLoaded.LoadFromFile(lPath, lError), lError);
+    Assert.IsTrue(lLoaded.TryGetStatus(cRoot, lStatus));
+    lModel.AddOrUpdate(lStatus, 'Feature');
+    Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfBehindOnly));
+    Assert.AreEqual(0, lModel.FilterCount(TRepoListFilter.rlfReadyToPull));
+    Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfAttention));
+  finally
+    TFile.Delete(lPath);
+  end;
+end;
+
+procedure TRepoCacheTests.Snapshot_OldVersionWithoutFallbackFieldLoads;
+const
+  cRoot = 'Z:\Unavailable\RepoOne';
+  cJson = '{"version":3,"ttlSeconds":3600,"scanFingerprint":"","inventory":["Z:\\Unavailable\\RepoOne"],' +
+    '"repos":{},"snapshots":{"Z:\\Unavailable\\RepoOne":{"lastAnalyzedUtc":"2026-09-19T12:34:56Z",' +
+    '"branch":"main","upstream":"origin/main"}}}';
+var
+  g: TGarbos;
+  lCache: TRepoCache;
+  lPath, lError: string;
+  lStatus: TRepoStatus;
+begin
+  GC(lCache, TRepoCache.Create, g);
+  lPath := TPath.GetTempFileName;
+  try
+    TFile.WriteAllText(lPath, cJson, TEncoding.UTF8);
+    Assert.IsTrue(lCache.LoadFromFile(lPath, lError), lError);
+    Assert.IsTrue(lCache.TryGetStatus(cRoot, lStatus));
+    Assert.IsFalse(lStatus.UpstreamIsFallback);
+    Assert.AreEqual('origin/main', lStatus.Upstream);
+  finally
+    TFile.Delete(lPath);
+  end;
+end;
+
 procedure TRepoCacheTests.Snapshot_RoundTripsUnavailableRootAndFetchMetadata;
 const
   cRoot = 'Z:\Unavailable\RepoOne';
@@ -376,6 +441,8 @@ begin
     lStatus := Default(TRepoStatus);
     lStatus.RepoRoot := cRoot;
     lStatus.Branch := 'feature/cache';
+    lStatus.Upstream := 'origin/main';
+    lStatus.UpstreamIsFallback := True;
     lStatus.Behind := 3;
     lStatus.Ahead := 2;
     lStatus.IsDirty := True;
@@ -403,6 +470,8 @@ begin
     Assert.AreEqual(cObserved, lRestored.LastAnalyzedUtc);
     Assert.IsTrue(lRestored.IsCached);
     Assert.AreEqual('feature/cache', lRestored.Branch);
+    Assert.AreEqual('origin/main', lRestored.Upstream);
+    Assert.IsTrue(lRestored.UpstreamIsFallback);
     Assert.AreEqual(3, lRestored.Behind);
     Assert.AreEqual(2, lRestored.Ahead);
     Assert.IsTrue(lRestored.IsDirty);

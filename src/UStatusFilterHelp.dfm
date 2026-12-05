@@ -40,7 +40,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
       BorderStyle = bsNone
       Color = clWindow
       Lines.Strings = (
-        'Needs attention: any Git, scan, Pull, or Push problem.'
+        'Needs attention: analyzed repositories with any Git, scan, Pull, or Push problem.'
         ''
         'Operation failed: the last Pull or Push failed during this application session.'
         ''
@@ -48,7 +48,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
         ''
         'Unrelated history: HEAD and upstream have no common ancestor; ahead/behind counts are suppressed and Pull all is disabled.'
         ''
-        'Safe pull: clean and behind - behind, not ahead, without dirty files, and with a tracking upstream or a detached HEAD.'
+        'Safe pull: no local changes and behind - behind, not ahead, without dirty files, and with a tracking upstream or a detached HEAD. Branches marked No upstream are excluded.'
         ''
         'Behind, not ahead - behind and not ahead; includes dirty and detached repositories.'
         ''
@@ -60,9 +60,11 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
         ''
         'Detached: HEAD is detached.'
         ''
-        'No issues: none of the Needs attention conditions apply.'
+        'No issues: analyzed repositories with none of the Needs attention conditions. Up to date describes synchronization; Dirty describes working-tree changes.'
         ''
-        'All: every discovered repository, including waiting and failed rows.')
+        'All: every discovered repository, including waiting and failed rows.'
+        ''
+        'Not analyzed: known repositories without an analysis result.')
       ReadOnly = True
       ScrollBars = ssVertical
       TabOrder = 0

@@ -12,6 +12,7 @@ type
   TRepoBadge = record
     Caption: string;
     Alert: Boolean;
+    IsBranch: Boolean;
   end;
 
   TBadgeColors = record
@@ -44,6 +45,10 @@ const
 
 resourcestring
   rsBadgeWaiting = 'Not analyzed';
+  rsBadgeCommittedAnalyzing = 'Committed, analyzing...';
+  rsBadgeFallbackAhead = 'Ahead of %s: %d';
+  rsBadgeFallbackBehind = 'Behind %s: %d';
+  rsBadgeFallbackDiverged = 'Diverged from %s: %d ahead, %d behind';
   rsBadgeBranch = 'Branch: %s';
   rsBadgePullFailed = 'Pull failed';
   rsBadgePushFailed = 'Push failed';
@@ -55,7 +60,7 @@ resourcestring
   rsBadgeDiverged = 'Diverged: %d ahead, %d behind';
   rsBadgeBehind = 'Behind: %d';
   rsBadgeAhead = 'Ahead: %d';
-  rsBadgeSyncOk = 'Clean';
+  rsBadgeSyncOk = 'Up to date';
   rsBadgeDirty = 'Dirty';
   rsBadgeSubmoduleNoFastForward = 'No fast-forward to %s';
 
@@ -211,23 +216,28 @@ begin
     Result := aBadge.Caption;
 end;
 
-procedure AddBadge(const aBadges: TList<TRepoBadge>; const aCaption: string; const aAlert: Boolean);
+procedure AddBadge(const aBadges: TList<TRepoBadge>; const aCaption: string; const aAlert: Boolean;
+  const aIsBranch: Boolean = False);
 var
   lBadge: TRepoBadge;
 begin
   lBadge.Caption := aCaption;
   lBadge.Alert := aAlert;
+  lBadge.IsBranch := aIsBranch;
   aBadges.Add(lBadge);
 end;
 
 procedure AddSyncBadges(const aBadges: TList<TRepoBadge>; const aStatus: TRepoStatus);
 var
-  lDivergedShown: Boolean;
+  lDivergedShown, lNoTracking: Boolean;
 begin
   lDivergedShown := False;
+  lNoTracking := aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, cDetachedBranch);
   // A failed fetch leaves the locally computed counts valid, so their badge stays beside it.
   if aStatus.FetchFailed then
     AddBadge(aBadges, rsBadgeFetchFailed, True);
+  if aStatus.HasOrigin and lNoTracking and (aStatus.Upstream <> '') then
+    AddBadge(aBadges, rsBadgeNoUpstream, True);
   if not aStatus.HasOrigin then
     AddBadge(aBadges, rsBadgeNoOrigin, True)
   else if aStatus.Upstream = '' then
@@ -236,17 +246,29 @@ begin
     AddBadge(aBadges, rsBadgeUnrelatedHistory, True)
   else if (aStatus.Ahead > 0) and (aStatus.Behind > 0) then
   begin
-    AddBadge(aBadges, Format(rsBadgeDiverged, [aStatus.Ahead, aStatus.Behind]), True);
+    if lNoTracking then
+      AddBadge(aBadges, Format(rsBadgeFallbackDiverged, [aStatus.Upstream, aStatus.Ahead, aStatus.Behind]), True)
+    else
+      AddBadge(aBadges, Format(rsBadgeDiverged, [aStatus.Ahead, aStatus.Behind]), True);
     lDivergedShown := True;
   end else if aStatus.Behind > 0 then
-    AddBadge(aBadges, Format(rsBadgeBehind, [aStatus.Behind]), True)
-  else if aStatus.Ahead > 0 then
-    AddBadge(aBadges, Format(rsBadgeAhead, [aStatus.Ahead]), True)
-  else if not aStatus.FetchFailed then
+  begin
+    if lNoTracking then
+      AddBadge(aBadges, Format(rsBadgeFallbackBehind, [aStatus.Upstream, aStatus.Behind]), True)
+    else
+      AddBadge(aBadges, Format(rsBadgeBehind, [aStatus.Behind]), True);
+  end else if aStatus.Ahead > 0 then
+  begin
+    if lNoTracking then
+      AddBadge(aBadges, Format(rsBadgeFallbackAhead, [aStatus.Upstream, aStatus.Ahead]), True)
+    else
+      AddBadge(aBadges, Format(rsBadgeAhead, [aStatus.Ahead]), True);
+  end
+  else if not aStatus.FetchFailed and not lNoTracking then
     AddBadge(aBadges, rsBadgeSyncOk, False);
 
   // The Diverged badge already says that the upstream cannot be fast-forwarded to.
-  if aStatus.SubmoduleNeedsMainFastForward and (not aStatus.UnrelatedHistory) and
+  if aStatus.NeedsRealign and
     not (lDivergedShown and SameText(aStatus.SubmoduleMainRemoteRef, aStatus.Upstream)) then
     AddBadge(aBadges, Format(rsBadgeSubmoduleNoFastForward, [aStatus.SubmoduleMainRemoteRef]), True);
 end;
@@ -259,7 +281,11 @@ begin
   GC(lBadges, TList<TRepoBadge>.Create, g);
   if aItem.State = TRepoListItemState.rlisWaiting then
     AddBadge(lBadges, rsBadgeWaiting, False)
-  else
+  else if aItem.Status.CommittedAnalyzing then
+  begin
+    AddBadge(lBadges, Format(rsBadgeBranch, [aItem.Status.Branch]), False, True);
+    AddBadge(lBadges, rsBadgeCommittedAnalyzing, False);
+  end else
   begin
     if Trim(aItem.Status.LastPullError) <> '' then
       AddBadge(lBadges, rsBadgePullFailed, True);
@@ -269,7 +295,7 @@ begin
       AddBadge(lBadges, rsBadgeScanFailed, True)
     else
     begin
-      AddBadge(lBadges, Format(rsBadgeBranch, [aItem.Status.Branch]), False);
+      AddBadge(lBadges, Format(rsBadgeBranch, [aItem.Status.Branch]), False, True);
       AddSyncBadges(lBadges, aItem.Status);
       if aItem.Status.IsDirty then
         AddBadge(lBadges, BuildDirtyBadge(aItem.Status.DirtySummary), True);

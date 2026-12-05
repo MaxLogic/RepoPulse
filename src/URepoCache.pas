@@ -173,6 +173,7 @@ begin
     Result.AddPair('submoduleNeedsMainFastForward', TJSONBool.Create(aStatus.SubmoduleNeedsMainFastForward));
     Result.AddPair('hasOrigin', TJSONBool.Create(aStatus.HasOrigin));
     Result.AddPair('upstream', aStatus.Upstream);
+    Result.AddPair('upstreamIsFallback', TJSONBool.Create(aStatus.UpstreamIsFallback));
     Result.AddPair('canCompare', TJSONBool.Create(aStatus.CanCompare));
     Result.AddPair('unrelatedHistory', TJSONBool.Create(aStatus.UnrelatedHistory));
     Result.AddPair('behind', TJSONNumber.Create(aStatus.Behind));
@@ -220,6 +221,7 @@ begin
   Result.SubmoduleNeedsMainFastForward := aJson.GetValue<Boolean>('submoduleNeedsMainFastForward', False);
   Result.HasOrigin := aJson.GetValue<Boolean>('hasOrigin', False);
   Result.Upstream := aJson.GetValue<string>('upstream', '');
+  Result.UpstreamIsFallback := aJson.GetValue<Boolean>('upstreamIsFallback', False);
   Result.CanCompare := aJson.GetValue<Boolean>('canCompare', False);
   Result.UnrelatedHistory := aJson.GetValue<Boolean>('unrelatedHistory', False);
   Result.Behind := aJson.GetValue<Integer>('behind', 0);

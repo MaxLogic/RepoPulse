@@ -11,7 +11,7 @@ uses
 
 type
   TRepoListFilter = (rlfAttention, rlfOperationFailed, rlfScanFailed, rlfUnrelatedHistory,
-    rlfReadyToPull, rlfBehindOnly, rlfDiverged, rlfAhead, rlfDirty, rlfDetached, rlfNoIssues, rlfAll);
+    rlfReadyToPull, rlfBehindOnly, rlfDiverged, rlfAhead, rlfDirty, rlfDetached, rlfNoIssues, rlfAll, rlfNotAnalyzed);
   TRepoListAction = (rlaPull, rlaPush);
   TRepoListItemState = (rlisWaiting, rlisReady);
 
@@ -68,9 +68,6 @@ implementation
 
 uses
   AutoFree;
-
-const
-  cDetachedBranch = '(detached)';
 
 procedure TRepoListModel.ReconcileInventory(const aCommittedRoots: TArray<string>);
 var
@@ -212,7 +209,7 @@ begin
   fItems := TList<TRepoListItem>.Create;
   fVisible := TList<Integer>.Create;
   fIndexByRoot := TDictionary<string, Integer>.Create(TIStringComparer.Ordinal);
-  fFilter := TRepoListFilter.rlfAttention;
+  fFilter := TRepoListFilter.rlfAll;
   fSearch := TFilterEx.Create('');
 end;
 
@@ -427,7 +424,7 @@ var
   lDetached: Boolean;
 begin
   if (aItem.State <> TRepoListItemState.rlisReady) or aItem.Status.IsCached or
-    aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory then
+    aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory or aItem.Status.CommittedAnalyzing then
     Exit(False);
   lDetached := SameText(aItem.Status.Branch, cDetachedBranch);
   case aAction of
@@ -451,7 +448,7 @@ begin
       fSearch.Matches(aItem.RepoRoot)) then
     Exit(False);
   if aItem.State = TRepoListItemState.rlisWaiting then
-    Exit(aFilter in [TRepoListFilter.rlfAttention, TRepoListFilter.rlfAll]);
+    Exit(aFilter in [TRepoListFilter.rlfNotAnalyzed, TRepoListFilter.rlfAll]);
   case aFilter of
     TRepoListFilter.rlfAttention:
       Result := HasAttentionProblem(aItem.Status);
@@ -482,6 +479,8 @@ begin
       Result := not HasAttentionProblem(aItem.Status);
     TRepoListFilter.rlfAll:
       Result := True;
+    TRepoListFilter.rlfNotAnalyzed:
+      Result := False;
   else
     Result := True;
   end;
@@ -490,6 +489,7 @@ end;
 function TRepoListModel.HasAttentionProblem(const aStatus: TRepoStatus): Boolean;
 begin
   Result := aStatus.HasProblem or aStatus.ScanFailed or aStatus.UnrelatedHistory or
+    (aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, cDetachedBranch)) or
     (Trim(aStatus.LastPullError) <> '') or (Trim(aStatus.LastPushError) <> '');
 end;
 

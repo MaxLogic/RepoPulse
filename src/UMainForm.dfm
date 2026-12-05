@@ -2252,7 +2252,7 @@ object frmMain: TfrmMain
       Margins.Bottom = 0
       Align = alRight
       Caption = 'Clear fil&ters'
-      Hint = 'Clear search, status and repository exclusions; keep folder selections.'
+      Hint = 'Clear search and status filters. Open Exclusions to change hidden repositories.'
       ShowHint = True
       TabOrder = 1
       OnClick = btnClearFiltersClick
@@ -2643,41 +2643,42 @@ object frmMain: TfrmMain
     Top = 16
   end
   object pmRepoActions: TPopupMenu
+    AutoHotkeys = maManual
     Left = 1048
     Top = 16
     OnPopup = RepoActionsPopup
     object miRepoCommit: TMenuItem
-      Caption = 'Commit'
+      Caption = '&Commit...'
       OnClick = RepoMenuClick
     end
     object miRepoFetch: TMenuItem
-      Caption = 'Fetch'
+      Caption = '&Fetch'
       OnClick = RepoMenuClick
     end
     object miRepoPull: TMenuItem
-      Caption = 'Pull'
+      Caption = '&Pull'
       OnClick = RepoMenuClick
     end
     object miRepoPush: TMenuItem
-      Caption = 'Push'
+      Caption = 'P&ush'
       OnClick = RepoMenuClick
     end
     object miRepoFixSubmoduleMain: TMenuItem
-      Caption = 'Fix submodule to remote main'
+      Caption = '&Realign branch to remote main...'
       OnClick = RepoMenuClick
     end
     object miRepoLastPullError: TMenuItem
-      Caption = 'Show last &Pull error...'
+      Caption = 'Show last Pull &error...'
       Visible = False
       OnClick = RepoMenuClick
     end
     object miRepoLastPushError: TMenuItem
-      Caption = 'Show last P&ush error...'
+      Caption = 'Show last Pus&h error...'
       Visible = False
       OnClick = RepoMenuClick
     end
     object miRepoLastScanError: TMenuItem
-      Caption = 'Show last &Scan error...'
+      Caption = 'Show last Sca&n error...'
       Visible = False
       OnClick = RepoMenuClick
     end
@@ -2685,7 +2686,7 @@ object frmMain: TfrmMain
       Caption = '-'
     end
     object miRepoTortoiseCommit: TMenuItem
-      Caption = 'TortoiseGit &Commit...'
+      Caption = '&TortoiseGit Commit...'
       OnClick = RepoMenuClick
     end
     object miRepoTortoiseSync: TMenuItem
@@ -2697,14 +2698,14 @@ object frmMain: TfrmMain
       OnClick = RepoMenuClick
     end
     object miRepoRescan: TMenuItem
-      Caption = 'Analyze this repo'
+      Caption = '&Analyze this repo'
       OnClick = RepoMenuClick
     end
     object miRepoOpenSeparator: TMenuItem
       Caption = '-'
     end
     object miRepoOpenFolder: TMenuItem
-      Caption = 'Open folder'
+      Caption = '&Open folder...'
       OnClick = RepoMenuClick
     end
   end

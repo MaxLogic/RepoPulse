@@ -62,6 +62,9 @@ type
 
 implementation
 
+uses
+  URepoListModel;
+
 const
   cSectionScan = 'Scan';
   cSectionDebug = 'Debug';
@@ -109,6 +112,7 @@ begin
   fTargetRepoName := '*';
   fRepoNameHistory := ['*'];
   fFoldersPaneWidth := 260;
+  fStatusFilterIndex := Ord(TRepoListFilter.rlfAll);
 end;
 
 class function TAppSettings.GetSettingsFilePath: string;
@@ -225,7 +229,7 @@ begin
     fActionThrottleLimit);
   fCacheTtlSeconds := lIni.ReadInteger(cSectionScan, cKeyCacheTtlSeconds, fCacheTtlSeconds);
   fTargetRepoName := lIni.ReadString(cSectionScan, cKeyTargetRepoName, fTargetRepoName);
-  fStatusFilterIndex := lIni.ReadInteger(cSectionScan, cKeyStatusFilterIndex, 0);
+  fStatusFilterIndex := lIni.ReadInteger(cSectionScan, cKeyStatusFilterIndex, Ord(TRepoListFilter.rlfAll));
   if (Trim(fTargetRepoName) = '') or SameText(Trim(fTargetRepoName), cLegacyDefaultRepoName) then
     fTargetRepoName := '*';
   fDebugLogEnabled := lIni.ReadBool(cSectionDebug, cKeyDebugLogEnabled, fDebugLogEnabled);

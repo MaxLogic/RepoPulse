@@ -149,6 +149,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAll);
     lModel.AddWaiting('C:\Repos\ Alpha', ' Alpha');
     lModel.AddWaiting('C:\Repos\Alpha', 'Alpha');
     lModel.SetExclusions([' Alpha*']);
@@ -167,6 +168,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAll);
     lModel.AddWaiting(aRoot, aRoot);
     Assert.AreEqual(Integer(Ord(aExcluded)), Length(lModel.PreviewExcludedRoots([aPattern])));
     Assert.AreEqual(1, lModel.VisibleCount, 'Preview must leave the active projection unchanged');
@@ -279,6 +281,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAttention);
     for i := 0 to 999 do
     begin
       lStatus := MakeStatus(i, Odd(i), (i mod 3) = 0, (i mod 5) = 0);
@@ -302,6 +305,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAttention);
     lStatus := MakeStatus(7, True, False, True);
     lModel.AddOrUpdate(lStatus, 'First display');
     Assert.AreEqual(1, lModel.Count);
@@ -347,8 +351,11 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAttention);
     lStatus := MakeStatus(9, False, False, False);
     lModel.AddWaiting(lStatus.RepoRoot, 'Waiting');
+    Assert.AreEqual(0, lModel.VisibleCount, 'Waiting is not a problem');
+    lModel.SetFilter(TRepoListFilter.rlfNotAnalyzed);
     Assert.AreEqual(1, lModel.VisibleCount);
     lItem := lModel.ItemAtVisible(0);
     Assert.AreEqual(TRepoListItemState.rlisWaiting, lItem.State);
@@ -434,7 +441,8 @@ begin
     lModel.AddOrUpdate(MakeStatus(9, False, False, False), 'No issues');
     lModel.AddWaiting('C:\Repos\Waiting', 'Waiting');
 
-    Assert.AreEqual(9, lModel.FilterCount(TRepoListFilter.rlfAttention));
+    Assert.AreEqual(8, lModel.FilterCount(TRepoListFilter.rlfAttention));
+    Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfNotAnalyzed));
     Assert.AreEqual(2, lModel.FilterCount(TRepoListFilter.rlfOperationFailed));
     Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfScanFailed));
     Assert.AreEqual(1, lModel.FilterCount(TRepoListFilter.rlfReadyToPull));
@@ -555,6 +563,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAll);
     lModel.AddWaiting('C:\Repos\Zeta', 'zeta');
     lModel.AddWaiting('C:\Repos\Alpha', 'Alpha');
     lModel.AddWaiting('C:\Repos\Middle', 'middle');
@@ -682,6 +691,7 @@ var
   lRoots: TArray<string>;
 begin
   GC(lModel, TRepoListModel.Create, g);
+  lModel.SetFilter(TRepoListFilter.rlfAll);
   lModel.AddWaiting('C:\Repos\AlphaTools', 'AlphaTools');
   lModel.AddWaiting('C:\Repos\AlphaArchive', 'AlphaArchive');
   lModel.AddWaiting('C:\Repos\BetaCore', 'BetaCore');
