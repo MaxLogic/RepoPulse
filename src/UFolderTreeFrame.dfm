@@ -64,5 +64,10 @@ object FolderTreeFrame: TFolderTreeFrame
       Enabled = False
       OnClick = DiscoverHereItemClick
     end
+    object CopyPathItem: TMenuItem
+      Caption = '&Copy path'
+      Enabled = False
+      OnClick = CopyPathItemClick
+    end
   end
 end
