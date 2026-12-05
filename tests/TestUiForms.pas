@@ -36,6 +36,7 @@ type
     fLastDialogText: string;
     procedure DriveCommitDialog(Sender: TObject);
     procedure AddRepoForTest(const aRepoRoot: string);
+    procedure FlushRepoViewForTest;
     procedure ApplyExclusionsForTest(const aPatterns: TArray<string>);
     function SelectedRootForTest: string;
     procedure FocusRootForTest(const aRepoRoot: string);
@@ -319,6 +320,10 @@ type
     procedure ProgressStrip_DiscoveryCountsFoundAndHides(const aCancel: Boolean);
     [Test]
     procedure ProgressStrip_ScalesWithoutClippingAt150Percent;
+    [Test]
+    procedure EmptyList_ExplainsEachCauseAndWhatToDo;
+    [Test]
+    procedure EmptyList_HidesWhenRowsArriveWithoutMovingFocus;
   end;
 
 implementation
@@ -1695,6 +1700,12 @@ procedure TTestMainForm.AddRepoForTest(const aRepoRoot: string);
 begin
   AddWaitingRepo(aRepoRoot);
   RefreshRepoTree(aRepoRoot);
+end;
+
+procedure TTestMainForm.FlushRepoViewForTest;
+begin
+  tmrUiTimer(nil);
+  UpdateStatusFilterItems;
 end;
 
 procedure TTestMainForm.AddStatusForTest(const aStatus: TRepoStatus);
@@ -4386,6 +4397,130 @@ begin
   Assert.IsTrue(lBitmap.Canvas.TextWidth(lText) <= lForm.lblScanActivity.Width,
     Format('Caption clipped: text %d px, label %d px', [lBitmap.Canvas.TextWidth(lText),
     lForm.lblScanActivity.Width]));
+end;
+
+function IncludedFolderRule(const aPath: string): TFolderSelectionRule;
+begin
+  Result.Path := aPath;
+  Result.Included := True;
+end;
+
+procedure TUiFormTests.EmptyList_ExplainsEachCauseAndWhatToDo;
+const
+  cNoFolder = 'No folder is included. Check folders in the Folders pane (Alt+D), then choose Update Repo list.';
+  cNoRepositories = 'No repositories are known yet. Choose Update Repo list.';
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lRoot: string;
+  lSettings: TAppSettings;
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseEmpty-' + TPath.GetRandomFileName);
+  ForceDirectories(lRoot);
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    // Cause 1: nothing is included and nothing is known.
+    GC(lSettings, TAppSettings.Create, g);
+    lSettings.Load;
+    lSettings.FolderSelectionRules := [];
+    lSettings.Save;
+    lForm := TTestMainForm.Create(nil);
+    try
+      Assert.IsFalse(lForm.lblEmptyList.Visible, 'Nothing is said while saved repositories load');
+      lForm.FinishStartupForTest;
+      Assert.IsTrue(lForm.lblEmptyList.Visible);
+      Assert.AreEqual(cNoFolder, string(lForm.lblEmptyList.Caption));
+      Assert.IsTrue(lForm.lblEmptyList.TabStop, 'The visible message is reachable with Tab');
+      Assert.IsTrue(lForm.lblEmptyList.Parent = lForm.pnlRepoArea, 'The message sits in the list area');
+      Assert.IsTrue(lForm.ActiveControl <> lForm.lblEmptyList, 'The message never takes focus by itself');
+      Assert.Contains(lForm.stsMain.SimpleText, cNoFolder);
+      Assert.IsTrue(lForm.lblEmptyList.Height >= lForm.Canvas.TextHeight('Ag'),
+        'The message is not clipped');
+    finally
+      lForm.Free;
+    end;
+
+    // Cause 2: folders are included but no repository is known yet.
+    lSettings.Load;
+    lSettings.FolderSelectionRules := [IncludedFolderRule(lRoot)];
+    lSettings.Save;
+    lForm := TTestMainForm.Create(nil);
+    try
+      lForm.FinishStartupForTest;
+      Assert.IsTrue(lForm.lblEmptyList.Visible);
+      Assert.AreEqual(cNoRepositories, string(lForm.lblEmptyList.Caption));
+      Assert.Contains(lForm.stsMain.SimpleText, cNoRepositories);
+
+      // Cause 3: known repositories are hidden by the filters; reuse the filter wording.
+      lForm.AddRepoForTest(TPath.Combine(lRoot, 'Alpha'));
+      lForm.FlushRepoViewForTest;
+      Assert.IsFalse(lForm.lblEmptyList.Visible, 'A visible row hides the message');
+      Assert.IsFalse(lForm.lblEmptyList.TabStop, 'A hidden message is not a tab stop');
+      lForm.cboTargetName.Text := 'missing';
+      lForm.cboTargetName.OnChange(lForm.cboTargetName);
+      lForm.FlushRepoViewForTest;
+      Assert.IsTrue(lForm.lblEmptyList.Visible);
+      Assert.Contains(string(lForm.lblEmptyList.Caption), 'No repositories match the current filters.');
+      Assert.AreEqual(string(lForm.lblEmptyList.Caption), lForm.stsMain.SimpleText,
+        'The list area and the status bar use the same wording');
+    finally
+      lForm.Free;
+    end;
+  finally
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
+end;
+
+procedure TUiFormTests.EmptyList_HidesWhenRowsArriveWithoutMovingFocus;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lRoot, lTree: string;
+  lSettings: TAppSettings;
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseEmpty-' + TPath.GetRandomFileName);
+  lTree := TPath.Combine(lRoot, 'tree');
+  ForceDirectories(CombinePath([lTree, 'repo1', '.git']));
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    GC(lSettings, TAppSettings.Create, g);
+    lSettings.Load;
+    lSettings.FolderSelectionRules := [IncludedFolderRule(lRoot)];
+    lSettings.TargetRepoName := '';
+    lSettings.StatusFilterIndex := Ord(TRepoFilter.rfAll);
+    lSettings.Save;
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lForm.FinishStartupForTest;
+    Assert.IsTrue(lForm.lblEmptyList.Visible);
+    lForm.ShowOffscreenForTest;
+    try
+      lForm.ActiveControl := lForm.cboTargetName;
+      lForm.FolderPane.OnDiscoverHere(lForm.FolderPane, lTree);
+      Assert.IsFalse(lForm.lblEmptyList.Visible, 'Update Repo list hides the advice while it runs');
+      lForm.WaitForIdleJobForTest(15000);
+      Assert.IsTrue(lForm.RepoTree.RootNodeCount > 0, 'Discovery found the repository: ' + lForm.memLog.Text);
+      Assert.IsFalse(lForm.lblEmptyList.Visible, 'The first row hides the message');
+      Assert.IsTrue(lForm.ActiveControl = lForm.cboTargetName, 'Arriving rows never move focus');
+
+      // When the message itself has focus and rows arrive, focus goes to the list it described.
+      lForm.cboTargetName.Text := 'missing';
+      lForm.cboTargetName.OnChange(lForm.cboTargetName);
+      lForm.FlushRepoViewForTest;
+      Assert.IsTrue(lForm.lblEmptyList.Visible);
+      lForm.ActiveControl := lForm.lblEmptyList;
+      lForm.cboTargetName.Text := '';
+      lForm.cboTargetName.OnChange(lForm.cboTargetName);
+      lForm.FlushRepoViewForTest;
+      Assert.IsFalse(lForm.lblEmptyList.Visible);
+      Assert.IsTrue(lForm.ActiveControl = lForm.RepoTree, 'Focus does not fall back to the window');
+    finally
+      lForm.HideAfterTest;
+    end;
+  finally
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
 end;
 
 initialization

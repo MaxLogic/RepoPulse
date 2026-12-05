@@ -2527,44 +2527,72 @@ object frmMain: TfrmMain
     MinSize = 160
     ResizeStyle = rsUpdate
   end
-  object RepoTree: TVirtualStringTree
+  object pnlRepoArea: TPanel
     Left = 266
-    Top = 154
+    Top = 108
     Width = 712
-    Height = 330
-    AccessibleName = 'Repositories'
+    Height = 376
     Align = alClient
-    BevelInner = bvNone
     BevelOuter = bvNone
-    BorderStyle = bsNone
-    DefaultNodeHeight = 72
-    Header.AutoSizeIndex = 0
-    Header.Height = 17
-    Header.MainColumn = 0
-    Header.Options = [hoAutoResize, hoColumnResize]
-    HintMode = hmTooltip
-    ParentShowHint = False
-    PopupMenu = pmRepoActions
-    ShowHint = True
+    Color = clWindow
+    ParentBackground = False
+    ShowCaption = False
     TabOrder = 2
-    TreeOptions.AutoOptions = [toAutoDropExpand, toAutoTristateTracking, toAutoScrollOnExpand, toAutoDeleteMovedNodes, toAutoSort, toAutoHideButtons]
-    TreeOptions.MiscOptions = [toFullRepaintOnResize, toInitOnSave, toToggleOnDblClick, toWheelPanning]
-    TreeOptions.PaintOptions = [toHideFocusRect, toShowDropmark, toThemeAware]
-    TreeOptions.SelectionOptions = [toFullRowSelect]
-    OnAfterCellPaint = RepoTreeAfterCellPaint
-    OnGetText = RepoTreeGetText
-    OnKeyDown = RepoTreeKeyDown
-    OnMouseDown = RepoTreeMouseDown
-    OnMouseLeave = RepoTreeMouseLeave
-    OnMouseMove = RepoTreeMouseMove
-    OnMouseUp = RepoTreeMouseUp
-    OnPaintText = RepoTreePaintText
-    Columns = <
-      item
-        Position = 0
-        Text = 'Repository'
-        Width = 974
-      end>
+    OnResize = pnlRepoAreaResize
+    object lblEmptyList: TStaticText
+      AlignWithMargins = True
+      Left = 16
+      Top = 12
+      Width = 680
+      Height = 40
+      Margins.Left = 16
+      Margins.Top = 12
+      Margins.Right = 16
+      Margins.Bottom = 8
+      Align = alTop
+      AutoSize = False
+      TabOrder = 0
+      Visible = False
+    end
+    object RepoTree: TVirtualStringTree
+      Left = 0
+      Top = 0
+      Width = 712
+      Height = 376
+      AccessibleName = 'Repositories'
+      Align = alClient
+      BevelInner = bvNone
+      BevelOuter = bvNone
+      BorderStyle = bsNone
+      DefaultNodeHeight = 72
+      Header.AutoSizeIndex = 0
+      Header.Height = 17
+      Header.MainColumn = 0
+      Header.Options = [hoAutoResize, hoColumnResize]
+      HintMode = hmTooltip
+      ParentShowHint = False
+      PopupMenu = pmRepoActions
+      ShowHint = True
+      TabOrder = 1
+      TreeOptions.AutoOptions = [toAutoDropExpand, toAutoTristateTracking, toAutoScrollOnExpand, toAutoDeleteMovedNodes, toAutoSort, toAutoHideButtons]
+      TreeOptions.MiscOptions = [toFullRepaintOnResize, toInitOnSave, toToggleOnDblClick, toWheelPanning]
+      TreeOptions.PaintOptions = [toHideFocusRect, toShowDropmark, toThemeAware]
+      TreeOptions.SelectionOptions = [toFullRowSelect]
+      OnAfterCellPaint = RepoTreeAfterCellPaint
+      OnGetText = RepoTreeGetText
+      OnKeyDown = RepoTreeKeyDown
+      OnMouseDown = RepoTreeMouseDown
+      OnMouseLeave = RepoTreeMouseLeave
+      OnMouseMove = RepoTreeMouseMove
+      OnMouseUp = RepoTreeMouseUp
+      OnPaintText = RepoTreePaintText
+      Columns = <
+        item
+          Position = 0
+          Text = 'Repository'
+          Width = 974
+        end>
+    end
   end
   object ButtonImages: TVirtualImageList
     AutoFill = True

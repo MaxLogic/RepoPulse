@@ -23,6 +23,7 @@ type
     rfReadyToPull, rfBehindOnly, rfDiverged, rfAhead, rfDirty, rfDetached, rfNoIssues, rfAll, rfNotAnalyzed);
 
   TSettingField = (sfFolderDepth, sfAnalysisThreads, sfActionThreads, sfFetchInterval);
+  TEmptyListCause = (elcNone, elcNoFolderIncluded, elcNoRepositoriesKnown, elcAllHidden);
 
   TRepositoryOperationKind = (rokDiscovery, rokAnalysis);
   TRepositoryOperationRequest = record
@@ -62,6 +63,8 @@ type
     lblStatusFilter: TStaticText;
     btnStatusFilterHelp: TButton;
     pnlToolbarActions: TPanel;
+    pnlRepoArea: TPanel;
+    lblEmptyList: TStaticText;
     RepoTree: TVirtualStringTree;
     tmrUi: TTimer;
     btnScan: TButton;
@@ -123,6 +126,7 @@ type
     procedure FormDestroy(Sender: TObject);
     procedure FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
     procedure SettingsEditExit(aSender: TObject);
+    procedure pnlRepoAreaResize(aSender: TObject);
     procedure btnBrowseStartClick(Sender: TObject);
     procedure btnScanClick(Sender: TObject);
     procedure btnAnalyzeReposClick(aSender: TObject);
@@ -172,6 +176,7 @@ type
     procedure ShowImmediateActionError(const aCaption, aText: string); virtual;
     procedure ShowSettingsError(const aText: string); virtual;
     function AppSettings: TAppSettings;
+    procedure UpdateStatusFilterItems;
     procedure UpdateSearchFilterCaption(const aMatchedCount, aDiscoveredCount: Integer;
       const aHasCounts: Boolean);
   private
@@ -235,7 +240,10 @@ type
     procedure MoveFocusBetweenPanes(const aBackward: Boolean);
     function ResolveIgnoreDirsPath: string;
     function GetRelativeRepoPath(const aRepoRoot: string): string;
-    procedure UpdateStatusFilterItems;
+    function EmptyListCause: TEmptyListCause;
+    function EmptyListText(const aCause: TEmptyListCause): string;
+    procedure UpdateEmptyListMessage;
+    procedure FitEmptyListMessage;
     procedure UpdateExclusionsCaption;
     procedure StartScan;
     function CreateDiscoveryRequest: TRepositoryOperationRequest;
@@ -303,6 +311,9 @@ resourcestring
   rsExclusions = '&Exclusions...';
   rsExclusionsCount = '&Exclusions (%d)...';
   rsVisibleRepositoryCount = 'Showing %d of %d known repositories.';
+  rsEmptyNoFolderIncluded = 'No folder is included. Check folders in the Folders pane (Alt+D), ' +
+    'then choose Update Repo list.';
+  rsEmptyNoRepositoriesKnown = 'No repositories are known yet. Choose Update Repo list.';
   rsFormCaption = 'RepoPulse';
   rsSettingsHeader = 'Settings';
   rsTraversalOptions = 'Traversal &options...';
@@ -1104,15 +1115,107 @@ begin
     cboStatusFilter.ItemIndex := 0;
   UpdateSearchFilterCaption(fRepoListModel.VisibleCount, fRepoListModel.Count,
     fRepoListModel.Count > 0);
-  if (fRepoListModel.Count > 0) and (fRepoListModel.VisibleCount = 0) then
-  begin
-    if lCounts[TRepoFilter.rfNotAnalyzed] > 0 then
-      UpdateStatusText(rsNoMatchingPrefix + ' ' + Format(rsNotAnalyzedEmpty, [lCounts[TRepoFilter.rfNotAnalyzed]]))
-    else
-      UpdateStatusText(rsNoMatchingPrefix + ' ' + rsNoMatchingRepositories);
-  end else if stsMain.SimpleText.StartsWith(rsNoMatchingPrefix) then
+  if EmptyListCause = TEmptyListCause.elcAllHidden then
+    UpdateStatusText(EmptyListText(TEmptyListCause.elcAllHidden))
+  else if stsMain.SimpleText.StartsWith(rsNoMatchingPrefix) then
     UpdateStatusText(Format(rsVisibleRepositoryCount,
       [fRepoListModel.VisibleCount, fRepoListModel.Count]));
+  UpdateEmptyListMessage;
+end;
+
+function TfrmMain.EmptyListCause: TEmptyListCause;
+begin
+  if fRepoListModel.VisibleCount > 0 then
+    Exit(TEmptyListCause.elcNone);
+  if fRepoListModel.Count > 0 then
+    Exit(TEmptyListCause.elcAllHidden);
+  // Startup and a running job can still add rows, so they say nothing yet.
+  if fCacheLoading or (fScanThread <> nil) then
+    Exit(TEmptyListCause.elcNone);
+  if Length(SelectedFolderRoots(FolderPane.Rules)) = 0 then
+    Result := TEmptyListCause.elcNoFolderIncluded
+  else
+    Result := TEmptyListCause.elcNoRepositoriesKnown;
+end;
+
+function TfrmMain.EmptyListText(const aCause: TEmptyListCause): string;
+var
+  lNotAnalyzed: Integer;
+begin
+  case aCause of
+    TEmptyListCause.elcNoFolderIncluded:
+      Result := rsEmptyNoFolderIncluded;
+    TEmptyListCause.elcNoRepositoriesKnown:
+      Result := rsEmptyNoRepositoriesKnown;
+    TEmptyListCause.elcAllHidden:
+      begin
+        lNotAnalyzed := fRepoListModel.FilterCount(TRepoListFilter(Ord(TRepoFilter.rfNotAnalyzed)));
+        if lNotAnalyzed > 0 then
+          Result := rsNoMatchingPrefix + ' ' + Format(rsNotAnalyzedEmpty, [lNotAnalyzed])
+        else
+          Result := rsNoMatchingPrefix + ' ' + rsNoMatchingRepositories;
+      end;
+  else
+    Result := '';
+  end;
+end;
+
+procedure TfrmMain.UpdateEmptyListMessage;
+var
+  lCause: TEmptyListCause;
+  lText: string;
+  lVisible: Boolean;
+begin
+  if fShuttingDown or (fRepoListModel = nil) then
+    Exit;
+  lCause := EmptyListCause;
+  lVisible := lCause <> TEmptyListCause.elcNone;
+  if lVisible then
+  begin
+    lText := EmptyListText(lCause);
+    if string(lblEmptyList.Caption) <> lText then
+    begin
+      lblEmptyList.Caption := lText;
+      FitEmptyListMessage;
+    end;
+  end;
+  if lblEmptyList.Visible = lVisible then
+    Exit;
+  // A hidden control cannot keep focus; hand it to the list the message described.
+  if (not lVisible) and (ActiveControl = lblEmptyList) then
+    FocusIfPossible(RepoTree);
+  lblEmptyList.TabStop := lVisible;
+  lblEmptyList.Visible := lVisible;
+  if lVisible then
+    FitEmptyListMessage;
+end;
+
+procedure TfrmMain.FitEmptyListMessage;
+var
+  lBitmap: TBitmap;
+  lRect: TRect;
+  lText: string;
+begin
+  lText := string(lblEmptyList.Caption);
+  if (lText = '') or (lblEmptyList.Width <= 0) then
+    Exit;
+  lBitmap := TBitmap.Create;
+  try
+    lBitmap.Canvas.Font.Assign(lblEmptyList.Font);
+    lRect := Rect(0, 0, lblEmptyList.Width, 0);
+    DrawText(lBitmap.Canvas.Handle, PChar(lText), Length(lText), lRect,
+      DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+  finally
+    lBitmap.Free;
+  end;
+  if lblEmptyList.Height <> lRect.Height + 4 then
+    lblEmptyList.Height := lRect.Height + 4;
+end;
+
+procedure TfrmMain.pnlRepoAreaResize(aSender: TObject);
+begin
+  if lblEmptyList.Visible then
+    FitEmptyListMessage;
 end;
 
 procedure TfrmMain.UpdateBulkActionButtons;
@@ -1127,6 +1230,7 @@ begin
     not lBlocked;
   btnPushVisible.Enabled := fRepoListModel.HasVisibleAction(TRepoListAction.rlaPush) and
     not lBlocked;
+  UpdateEmptyListMessage;
 end;
 
 procedure TfrmMain.CopyTextToClipboard(const aText: string);
@@ -1726,6 +1830,8 @@ begin
         UpdateStatusText(aEvent.Text);
         UpdateBulkActionButtons;
         UpdateStatusFilterItems;
+        if EmptyListCause in [TEmptyListCause.elcNoFolderIncluded, TEmptyListCause.elcNoRepositoriesKnown] then
+          UpdateStatusText(aEvent.Text + '. ' + EmptyListText(EmptyListCause));
       end;
     TUiEventKind.uekLog:
       begin
