@@ -19,7 +19,7 @@ It shows whether each repo is clean or dirty and whether it is ahead or behind i
 - Startup restores known repositories and saved statuses without discovery or Git commands. New rows show Not analyzed; saved observations show their UTC analysis time, age, and cached state.
 - During analysis, local status appears before any stale remote fetch completes. **Fetch interval in seconds** is independent of the time of the local observation.
 - While a job runs, a slim strip above the list shows a small animation and a count, for example `Analyzing 3 of 8 repositories, 2 failed`; the status bar shows the same text.
-- An empty list explains why and what to do next: no folder is included, no repository is known yet, or the filters hide every known repository.
+- An empty list explains why and what to do next: no folder is included, no repository is known yet, or the filters hide every known repository. The advice names the keys, for example `Update Repo list (Alt+U)` or `Analyze Repos (F5)`. The status bar repeats it after the latest message; while a job runs, the status bar shows only the job's progress.
 
 ## Requirements
 - Windows.
@@ -40,7 +40,7 @@ After a build, the executable is expected at `bin/ScanGitRepos.exe`. Start it by
 - Folders: arrows navigate and expand; Space changes inclusion. A mixed parent has child exceptions. Changing a parent clears its descendant exceptions. Expanding or selecting a folder does not start repository work.
 - The Folders splitter width, expanded branches, and check rules survive restart. Known disconnected folders remain available in the tree.
 - The folder popup's **Update Repo list here** discovers the pointed-to folder, or the selected folder for a keyboard popup. It leaves checkboxes and filters unchanged, so discovered repositories can remain hidden until the view includes them.
-- Settings holds **Folder depth for Update Repo list** and **Traversal options** for `.ignoredirectory` rules, which control discovery; Exclusions controls visibility. It also holds **Analysis threads**, **Pull and Push threads**, **Fetch interval in seconds** (Analyze fetches a remote again when its last fetch is older; 0 fetches every time), **Debug log**, and **Debug log path**. An invalid value is named in a message, and the stored value stays unchanged.
+- Settings holds **Folder depth for Update Repo list** and **Traversal options** for `.ignoredirectory` rules, which control discovery; Exclusions controls visibility. It also holds **Analysis threads**, **Pull and Push threads**, **Fetch interval in seconds** (Analyze fetches a remote again when its last fetch is older; 0 fetches every time), **Debug log**, and **Debug log path**. An invalid value is named in a message, focus returns to that field, and the stored value stays unchanged. Opening Settings moves focus to its first field, and closing it returns focus to the Settings button. While Settings is open, Tab from the Settings button reaches its fields before the Folders pane, the list and the status bar.
 - Results use a virtual two-line list with a relative path and status badges. The repository popup offers **Analyze this repo** independently of batch analysis.
 - Cached or failed observations cannot authorize Pull/Push/Commit. Analyze the repository successfully before using those actions.
 - Status and log drawers report progress, completion, cancellation, and errors. The log records when Update Repo list and Analysis start. Double-click the status bar to copy its text. NVDA desktop users can press NVDA+End to read the current status without moving focus.
@@ -55,7 +55,7 @@ Type in Search Filter to update rows and counts without starting Update Repo lis
 
 Open **Exclusions** to enter one pattern per line. Patterns match both the repository folder name and its full path, ignoring case and accepting either slash direction. `*` matches any sequence, including path separators; `?` matches one character. Blank lines are ignored; other characters and spaces are literal. For example, `*-workspace` hides workspace folders, and `*\_obselete\*` hides that folder and repositories below it. These are visibility rules, separate from traversal ignores.
 
-The preview includes all matching known repositories, even those hidden by another filter. Apply updates the list; removing an exclusion restores cached rows. **Clear filters** resets search, exclusions, and the status filter. Search, exclusions, and status selection are restored on the next launch.
+The preview includes all matching known repositories, even those hidden by another filter. Apply updates the list; removing an exclusion restores cached rows. The button reads **Exclusions (N)...** while N patterns are active. **Clear filters** empties the search and sets the Status Filter to All; it keeps the exclusions, which change only in the Exclusions dialog. Search, exclusions, and status selection are restored on the next launch.
 
 ## Settings storage
 Settings are saved alongside the executable in the `bin` directory.
@@ -65,7 +65,9 @@ Settings are saved alongside the executable in the `bin` directory.
 ## Accessibility
 Main window access keys: Alt+F Search Filter, Alt+E Exclusions, Alt+T Status Filter, Alt+D Folders, Alt+U Update Repo list (Alt+C Cancel while it runs), Alt+A Analyze Repos, Alt+P Pull all, Alt+H Push all, Alt+S Settings, Alt+I Clear filters, and Alt+L Show log. In Settings: Alt+R Folder depth, Alt+O Traversal options, Alt+Y Analysis threads, Alt+N Pull and Push threads, Alt+V Fetch interval, Alt+B Debug log, and Alt+G Debug log path. The repository menu has its own access keys, for example C for Commit and A for Analyze this repo.
 
-F5 runs Analyze Repos. F6 moves from the Folders pane to the repository list to Search Filter, and Shift+F6 moves back. Space changes a folder checkbox; arrows navigate without changing inclusion. Menu or Shift+F10 opens the focused folder or repository popup. Ctrl+C copies the selected path. Repository accessibility text starts with the folder name and its problems, then branch, parent folder, and last analysis time. Progress is shown without announcements per step; read it from the status bar.
+F5 runs Analyze Repos. F6 moves from the Folders pane to the repository list to Search Filter, and Shift+F6 moves back; while the list is empty, F6 reaches the message that explains it instead. While the list of Search Filter or Status Filter is open, F5 and F6 do nothing. Space changes a folder checkbox; arrows navigate without changing inclusion. Menu or Shift+F10 opens the focused folder or repository popup. Ctrl+C copies the selected path. Repository accessibility text starts with the folder name and its problems, then branch, parent folder, and last analysis time. Progress is shown without announcements per step; read it from the status bar. Screen readers name the two `?` buttons **Search Filter help** and **Status Filter help**.
+
+With a Windows contrast theme on, every caption, field and button uses the theme's colour pairs, and buttons are standard Windows buttons. Badges use the theme's window colours (highlight colours on the selected row); an alert badge is marked by a border and a leading `!` instead of a fill colour. The toolbar icons follow the button text colour. Changing the theme while RepoPulse runs repaints the window without a restart.
 
 ## Troubleshooting
 ### crash or invalid pointer operation
@@ -76,7 +78,7 @@ F5 runs Analyze Repos. F6 moves from the Folders pane to the repository list to 
 
 ### where to find logs
 - Use the **Show log** button in the status bar to open the log drawer.
-- The status bar shows the progress of the running job or the most recent result.
+- The status bar shows the progress of the running job or the most recent result, followed by the empty-list advice when the list is empty.
 
 ### git not found
 - Install Git for Windows and ensure `git.exe` is on PATH.
@@ -85,7 +87,7 @@ F5 runs Analyze Repos. F6 moves from the Folders pane to the repository list to 
 ### no repos found
 - The empty list says why it is empty and what to do next.
 - Check a folder containing Git repositories and run Update Repo list.
-- Check folder selection and the search, status, and exclusion filters. Clear filters restores search/status/exclusions; folder inclusion remains under the Folders checkboxes.
+- Check folder selection and the search, status, and exclusion filters. Clear filters empties the search and sets the Status Filter to All; exclusions stay until you change them with Exclusions, and folder inclusion remains under the Folders checkboxes.
 
 ### repo has no upstream configured
 - Set an upstream on the current branch, for example:
