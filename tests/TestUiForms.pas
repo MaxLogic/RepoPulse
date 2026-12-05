@@ -346,6 +346,10 @@ type
     [TestCase('96 DPI', '2,2')]
     [TestCase('150 percent', '3,2')]
     procedure Toolbar_PanelsStayBelowTheToolbarAfterAnOutsideResize(const aScaleM, aScaleD: Integer);
+    [Test]
+    procedure HelpButtons_HaveAccessibleNamesThatSurviveANewHandle;
+    [Test]
+    procedure SettingsDrawer_MovesFocusInAndBackOnlyOnCommand;
   end;
 
 implementation
@@ -4993,6 +4997,84 @@ begin
     if lOneRowFits then
       Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'The commands return to one row');
     AssertPanelsBelowToolbar(lForm, 'two rows to one');
+  finally
+    lForm.HideAfterTest;
+  end;
+end;
+
+procedure AssertAccessibleButton(const aButton: TButton; const aName, aStep: string);
+var
+  lAccessible: IAccessible;
+  lName: WideString;
+  lRole: OleVariant;
+begin
+  Assert.AreEqual(Integer(S_OK), Integer(AccessibleObjectFromWindow(aButton.Handle, DWORD(OBJID_CLIENT),
+    IID_IAccessible, lAccessible)), aStep);
+  Assert.AreEqual(Integer(S_OK), Integer(lAccessible.Get_accName(CHILDID_SELF, lName)), aStep);
+  Assert.AreEqual(aName, string(lName), aStep);
+  Assert.AreEqual(Integer(S_OK), Integer(lAccessible.Get_accRole(CHILDID_SELF, lRole)), aStep);
+  Assert.AreEqual(Integer(ROLE_SYSTEM_PUSHBUTTON), Integer(lRole), aStep + ': role');
+  Assert.AreEqual('?', aButton.Caption, aStep + ': the visible caption stays');
+end;
+
+procedure TUiFormTests.HelpButtons_HaveAccessibleNamesThatSurviveANewHandle;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  AssertAccessibleButton(lForm.btnFilterHelp, 'Search Filter help', 'Search Filter');
+  AssertAccessibleButton(lForm.btnStatusFilterHelp, 'Status Filter help', 'Status Filter');
+  // A new handle comes from the button itself (for example a style change) or from its window tree.
+  lForm.btnStatusFilterHelp.RecreateWnd;
+  lForm.btnStatusFilterHelp.HandleNeeded;
+  AssertAccessibleButton(lForm.btnStatusFilterHelp, 'Status Filter help', 'Status Filter after RecreateWnd');
+  lForm.RecreateWnd;
+  lForm.HandleNeeded;
+  AssertAccessibleButton(lForm.btnFilterHelp, 'Search Filter help', 'Search Filter after the form recreated');
+  AssertAccessibleButton(lForm.btnStatusFilterHelp, 'Status Filter help', 'Status Filter after the form recreated');
+end;
+
+procedure TUiFormTests.SettingsDrawer_MovesFocusInAndBackOnlyOnCommand;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lList: TList;
+  lSettingsIndex, lFieldIndex, lListIndex, lStatusIndex: Integer;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  GC(lList, TList.Create, g);
+  lForm.FinishStartupForTest;
+  lForm.ShowOffscreenForTest;
+  try
+    lForm.ActiveControl := lForm.RepoTree;
+    lForm.FlushRepoViewForTest;
+    Assert.IsTrue(lForm.ActiveControl = lForm.RepoTree, 'Nothing moves focus by itself');
+    lForm.ActiveControl := lForm.btnSettings;
+    lForm.btnSettings.Click;
+    Assert.IsTrue(lForm.pnlSettingsDrawer.Visible);
+    Assert.IsTrue(lForm.ActiveControl = lForm.edtMaxDepth, 'Opening Settings moves focus to its first field');
+    lForm.btnSettings.Click;
+    Assert.IsFalse(lForm.pnlSettingsDrawer.Visible);
+    Assert.IsTrue(lForm.ActiveControl = lForm.btnSettings, 'Closing Settings returns focus to its button');
+
+    // Tab from the Settings button reaches the drawer before the Folders pane, the list and the status bar.
+    lForm.btnSettings.Click;
+    lForm.ActiveControl := lForm.btnSettings;
+    lForm.SelectNext(lForm.btnSettings, True, True);
+    Assert.IsTrue(lForm.ActiveControl = lForm.edtMaxDepth, 'Tab from Settings goes to its first field');
+    lForm.GetTabOrderList(lList);
+    lSettingsIndex := lList.IndexOf(lForm.btnSettings);
+    lFieldIndex := lList.IndexOf(lForm.edtDebugLogPath);
+    lListIndex := lList.IndexOf(lForm.RepoTree);
+    lStatusIndex := lList.IndexOf(lForm.btnShowLog);
+    Assert.IsTrue((lSettingsIndex < lList.IndexOf(lForm.edtMaxDepth)) and (lFieldIndex < lList.IndexOf(
+      lForm.FolderPane.FolderTree)) and (lFieldIndex < lListIndex) and (lFieldIndex < lStatusIndex),
+      Format('Settings %d, last field %d, list %d, status bar %d', [lSettingsIndex, lFieldIndex, lListIndex,
+      lStatusIndex]));
+    lForm.ActiveControl := lForm.edtThrottle;
+    lForm.btnSettings.Click;
+    Assert.IsTrue(lForm.ActiveControl = lForm.btnSettings, 'Closing from inside the drawer returns to the button');
   finally
     lForm.HideAfterTest;
   end;

@@ -169,6 +169,7 @@
         <DCCReference Include="..\src\UStatusFilterHelp.pas">
             <Form>frmStatusFilterHelp</Form>
         </DCCReference>
+        <DCCReference Include="..\src\AccessibilityAnnotations.pas"/>
         <DCCReference Include="..\src\UCommitDialog.pas">
             <Form>frmCommitDialog</Form>
             <FormType>dfm</FormType>

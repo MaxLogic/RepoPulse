@@ -2173,7 +2173,7 @@ object frmMain: TfrmMain
     BevelOuter = bvNone
     Color = clWindow
     ParentBackground = False
-    TabOrder = 3
+    TabOrder = 4
     Visible = False
     object memLog: TMemo
       Left = 0
@@ -2211,7 +2211,7 @@ object frmMain: TfrmMain
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
-    TabOrder = 4
+    TabOrder = 5
     OnDblClick = pnlStatusDblClick
     object btnShowLog: TButton
       AlignWithMargins = True
@@ -2275,7 +2275,7 @@ object frmMain: TfrmMain
     Padding.Right = 16
     Padding.Bottom = 16
     ParentBackground = False
-    TabOrder = 5
+    TabOrder = 1
     Visible = False
     object lblSettingsHeader: TStaticText
       AlignWithMargins = True
@@ -2518,7 +2518,7 @@ object frmMain: TfrmMain
     Height = 330
     Align = alLeft
     Constraints.MinWidth = 160
-    TabOrder = 1
+    TabOrder = 2
   end
   object FolderSplitter: TSplitter
     Left = 260
@@ -2539,7 +2539,7 @@ object frmMain: TfrmMain
     Color = clWindow
     ParentBackground = False
     ShowCaption = False
-    TabOrder = 2
+    TabOrder = 3
     OnResize = pnlRepoAreaResize
     object lblEmptyList: TStaticText
       AlignWithMargins = True

@@ -11,7 +11,7 @@ uses
   Vcl.VirtualImageList,
   AdvTypes, VirtualTrees, VirtualTrees.Accessibility,
   AutoFree, AutoHourGlass, CancelToken, MaxLogic.ApplicationMessageManager, MaxLogic.Logger,
-  UAppSettings, UBoundedParallel, UBulkActionResults, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
+  AccessibilityAnnotations, UAppSettings, UBoundedParallel, UBulkActionResults, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
   UPathRules, URepoBadges, URepoCache, URepoListModel, URepoPathDisplay, URepoScanner, URepositoryAccessibility,
   URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp,
   UTextDetailsDialog, UTortoiseGit, UUiEventQueue;
@@ -326,6 +326,8 @@ resourcestring
   rsEmptyNoFolderIncluded = 'No folder is included. Check folders in the Folders pane (Alt+D), ' +
     'then choose Update Repo list.';
   rsEmptyNoRepositoriesKnown = 'No repositories are known yet. Choose Update Repo list.';
+  rsSearchFilterHelpName = 'Search Filter help';
+  rsStatusFilterHelpName = 'Status Filter help';
   rsFormCaption = 'RepoPulse';
   rsSettingsHeader = 'Settings';
   rsTraversalOptions = 'Traversal &options...';
@@ -601,6 +603,9 @@ begin
   UpdateBulkActionButtons;
   UpdateStatusFilterItems;
   InstallRepositoryAccessibility(RepoTree);
+  // The visible caption stays "?"; screen readers read what the button is for. The buttons own the annotations.
+  TAccessibleNameAnnotation.Create(btnFilterHelp, rsSearchFilterHelpName);
+  TAccessibleNameAnnotation.Create(btnStatusFilterHelp, rsStatusFilterHelpName);
   ApplyButtonIconColors;
   ArrangeToolbar;
   StartCacheLoad;
@@ -3234,9 +3239,17 @@ begin
   // Closing Settings reports an invalid value instead of keeping it silently.
   if pnlSettingsDrawer.Visible and not ValidateAllSettingFields then
     Exit;
-  pnlSettingsDrawer.Visible := not pnlSettingsDrawer.Visible;
+  // The user's command moves focus: into the drawer it opens, or back to the button before the drawer hides, so
+  // focus never falls back to the window.
   if pnlSettingsDrawer.Visible then
+  begin
+    FocusIfPossible(btnSettings);
+    pnlSettingsDrawer.Visible := False;
+  end else begin
+    pnlSettingsDrawer.Visible := True;
     pnlSettingsDrawer.BringToFront;
+    FocusIfPossible(edtMaxDepth);
+  end;
 end;
 
 procedure TfrmMain.btnShowLogClick(Sender: TObject);
