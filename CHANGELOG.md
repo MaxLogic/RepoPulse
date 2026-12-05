@@ -72,6 +72,7 @@ All notable user-visible changes to this project will be documented in this file
 - Text and status badges stay readable under Windows contrast themes, ordinary themes and on selected rows. The Update Repo list and Settings toolbar icons follow the button text colour, and Pull and Push icons do so under a contrast theme. (RP-060)
 - The repository list stays enabled and keeps focus while the commit dialog is open, and it has focus again after the dialog closes on commit, on cancel or on failure.
 - F5, F6 and Shift+F6 do nothing while the list of Search Filter or Status Filter is open, so the open list keeps focus. (RP-070)
+- After Cancel, the status bar ends on the job's final line, for example `Update Repo list cancelled.`; it could stay on `Cancel requested.` when the job stopped at once. (RP-068)
 - While a job runs, the status bar keeps its progress even when the filters hide every repository; the job's summary stays first when it ends, followed by the empty-list advice. The status bar and the empty-list message change together when folders, filters or exclusions change. (RP-069)
 - Toolbar commands that move to a second row on a narrow window no longer hide behind the Folders pane and the list until the next resize. (RP-077)
 - Search Filter, Status Filter and their help buttons are no longer cut off when the window is about 1044 pixels wide. (RP-077)

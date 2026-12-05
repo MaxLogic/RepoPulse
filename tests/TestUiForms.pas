@@ -22,6 +22,8 @@ type
   private
     // Tests share the desktop with a person working in other windows: the form never activates.
     procedure CMShowingChanged(var aMessage: TMessage); message CM_SHOWINGCHANGED;
+    // Windows caps a window at the screen size; layout tests need wider windows, also at 150 percent.
+    procedure WMGetMinMaxInfo(var aMessage: TWMGetMinMaxInfo); message WM_GETMINMAXINFO;
   protected
     procedure CreateParams(var aParams: TCreateParams); override;
     procedure InvalidateRepositoryColors; override;
@@ -4177,6 +4179,16 @@ begin
     ShowWindow(Handle, SW_HIDE);
 end;
 
+const
+  // Wider than any layout a test asks for, including 150 percent.
+  cMaxTestWindowWidth = 8000;
+
+procedure TTestMainForm.WMGetMinMaxInfo(var aMessage: TWMGetMinMaxInfo);
+begin
+  inherited;
+  aMessage.MinMaxInfo.ptMaxTrackSize.X := cMaxTestWindowWidth;
+end;
+
 procedure TTestMainForm.ShowOffscreenForTest;
 begin
   // Controls accept focus and align only on a visible form; keep it off screen and never activate it.
@@ -5059,7 +5071,7 @@ procedure TUiFormTests.Toolbar_PanelsStayBelowTheToolbarAfterAnOutsideResize(con
 var
   g: TGarbos;
   lForm: TTestMainForm;
-  lOneRowFits: Boolean;
+  lWide, lNarrow: Integer;
 begin
   GC(lForm, TTestMainForm.Create(nil), g);
   lForm.ShowOffscreenForTest;
@@ -5067,18 +5079,20 @@ begin
     if aScaleM <> aScaleD then
       lForm.ScaleBy(aScaleM, aScaleD);
     lForm.ActivityPanel.Visible := True;
-    // One row needs 1209 px at 96 DPI; Windows caps the window at the screen size.
-    ResizeFromOutside(lForm, MulDiv(1300, aScaleM, aScaleD));
-    lOneRowFits := lForm.pnlToolbarActions.Align = alRight;
+    // One row needs 1209 px at 96 DPI. The test form is not capped at the screen size, so both layouts and both
+    // switches between them are reached at every scale.
+    lWide := MulDiv(1300, aScaleM, aScaleD);
+    lNarrow := MulDiv(1044, aScaleM, aScaleD);
+    ResizeFromOutside(lForm, lWide);
+    Assert.AreEqual(lWide, lForm.ClientWidth, 'precondition: the window reaches the wide size');
+    Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'One row at the wide size');
     AssertPanelsBelowToolbar(lForm, 'wide');
-    if aScaleM = aScaleD then
-      Assert.IsTrue(lOneRowFits, 'One row at 1300 px');
-    ResizeFromOutside(lForm, MulDiv(1044, aScaleM, aScaleD));
+    ResizeFromOutside(lForm, lNarrow);
+    Assert.AreEqual(lNarrow, lForm.ClientWidth, 'precondition: the window reaches the narrow size');
     Assert.IsTrue(lForm.pnlToolbarActions.Align = alBottom, 'The commands move to a second row');
     AssertPanelsBelowToolbar(lForm, 'one row to two');
-    ResizeFromOutside(lForm, MulDiv(1300, aScaleM, aScaleD));
-    if lOneRowFits then
-      Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'The commands return to one row');
+    ResizeFromOutside(lForm, lWide);
+    Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'The commands return to one row');
     AssertPanelsBelowToolbar(lForm, 'two rows to one');
   finally
     lForm.HideAfterTest;
