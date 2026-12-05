@@ -2365,11 +2365,8 @@ begin
         RepoTree.SetFocus;
     end;
     if lCommitted then
-    begin
-      if lError <> '' then
-        MessageDlg(lError, mtWarning, [mbOK], 0);
-      RunRepoAction(TRepoAction.raRescan, aRepoRoot, '');
-    end else if lError <> '' then
+      RunRepoAction(TRepoAction.raRescan, aRepoRoot, '')
+    else if lError <> '' then
       ShowImmediateActionError(Format(rsActionFailedTitleFmt, [rsCommit, aRepoRoot]), lError);
     Exit;
   end;
