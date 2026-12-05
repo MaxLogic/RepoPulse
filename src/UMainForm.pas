@@ -3127,11 +3127,13 @@ end;
 
 procedure TfrmMain.btnCancelClick(Sender: TObject);
 begin
+  // Queued before the token is cancelled, so the job's final summary always follows this line. The other order let
+  // a job that ended at once queue its summary first, and the status bar then stayed on `Cancel requested.`
+  QueueLog(cLogScanCancelled);
   if fCancelToken <> nil then
   begin
     fCancelToken.Cancel;
   end;
-  QueueLog(cLogScanCancelled);
 end;
 
 procedure TfrmMain.btnPullVisibleClick(Sender: TObject);
