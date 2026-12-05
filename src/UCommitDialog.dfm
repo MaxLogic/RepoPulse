@@ -1,12 +1,13 @@
 object frmCommitDialog: TfrmCommitDialog
   Left = 0
   Top = 0
+  ActiveControl = lstFiles
   BorderIcons = [biSystemMenu]
   Caption = 'Commit selected files'
-  ClientHeight = 468
+  ClientHeight = 492
   ClientWidth = 680
   Color = clBtnFace
-  Constraints.MinHeight = 400
+  Constraints.MinHeight = 424
   Constraints.MinWidth = 520
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
@@ -105,7 +106,7 @@ object frmCommitDialog: TfrmCommitDialog
     Left = 16
     Top = 292
     Width = 648
-    Height = 128
+    Height = 152
     Align = alBottom
     BevelOuter = bvNone
     Padding.Bottom = 10
@@ -115,7 +116,7 @@ object frmCommitDialog: TfrmCommitDialog
       Left = 0
       Top = 21
       Width = 648
-      Height = 97
+      Height = 100
       Margins.Left = 0
       Margins.Top = 4
       Margins.Right = 0
@@ -136,16 +137,31 @@ object frmCommitDialog: TfrmCommitDialog
       FocusControl = memMessage
       TabOrder = 1
     end
+    object lblHint: TStaticText
+      AlignWithMargins = True
+      Left = 0
+      Top = 125
+      Width = 648
+      Height = 17
+      Margins.Left = 0
+      Margins.Top = 4
+      Margins.Right = 0
+      Margins.Bottom = 0
+      Align = alBottom
+      AutoSize = False
+      ShowAccelChar = False
+      TabOrder = 2
+    end
   end
   object pnlActions: TPanel
     Left = 16
-    Top = 420
+    Top = 444
     Width = 648
     Height = 32
     Align = alBottom
     BevelOuter = bvNone
     TabOrder = 3
-    object btnCommit: TBitBtn
+    object btnCommit: TButton
       AlignWithMargins = True
       Left = 440
       Top = 0
@@ -162,7 +178,7 @@ object frmCommitDialog: TfrmCommitDialog
       TabOrder = 0
       OnClick = btnCommitClick
     end
-    object btnCancel: TBitBtn
+    object btnCancel: TButton
       Left = 548
       Top = 0
       Width = 100

@@ -3,9 +3,9 @@ unit UCommitDialog;
 interface
 
 uses
-  System.Classes,
+  System.Classes, System.UITypes,
 
-  Vcl.Buttons, Vcl.ComCtrls, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.StdCtrls,
+  Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Forms, Vcl.StdCtrls,
 
   UGitClient;
 
@@ -21,8 +21,9 @@ type
     memMessage: TMemo;
     lblMessage: TStaticText;
     pnlActions: TPanel;
-    btnCommit: TBitBtn;
-    btnCancel: TBitBtn;
+    lblHint: TStaticText;
+    btnCommit: TButton;
+    btnCancel: TButton;
     procedure btnCommitClick(aSender: TObject);
     procedure FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
     procedure lstFilesItemChecked(aSender: TObject; aItem: TListItem);
@@ -32,7 +33,12 @@ type
     fChanges: TArray<TGitCommitChange>;
     fLoading: Boolean;
     fCommitWarning: string;
-    procedure UpdateCommitEnabled;
+    procedure UpdateCommitState;
+    function MissingForCommit: string;
+  protected
+    function CommitPaths(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
+      out aError: string): Boolean; virtual;
+    procedure ShowCommitMessage(const aText: string; aType: TMsgDlgType); virtual;
   public
     class function Execute(aOwner: TComponent; aGit: TGitClient; const aRepoRoot: string;
       out aError: string): Boolean; static;
@@ -43,11 +49,9 @@ type
 implementation
 
 uses
-  System.Generics.Collections, System.SysUtils, System.UITypes,
+  System.Generics.Collections, System.SysUtils,
 
-  Winapi.Windows,
-
-  Vcl.Dialogs;
+  Winapi.Windows;
 
 {$R *.dfm}
 
@@ -55,12 +59,15 @@ const
   cVisibleFileLimit = 500;
 
 resourcestring
+  rsRenamedFrom = '%s (renamed from %s)';
+  rsNoChanges = 'This repository has no changes to commit.';
+  rsCheckFile = 'Check at least one file.';
+  rsEnterMessage = 'Enter a commit message.';
   rsFilesCount = 'Changed &files (%d)';
   rsFilesLimit = 'Changed &files (showing %d of %d)';
   rsModified = 'modified';
   rsAdded = 'added';
   rsDeleted = 'deleted';
-  rsRenamed = 'renamed';
   rsUntracked = 'untracked';
   rsConflicted = 'conflicted';
 
@@ -68,34 +75,50 @@ function ChangeCaption(const aChange: TGitCommitChange): string;
 var
   lState: string;
 begin
-  Result := aChange.Path;
+  if aChange.State = gcsRenamed then
+    Exit(Format(rsRenamedFrom, [aChange.Path, aChange.OriginalPath]));
   case aChange.State of
     gcsAdded: lState := rsAdded;
     gcsDeleted: lState := rsDeleted;
-    gcsRenamed:
-      begin
-        Result := aChange.OriginalPath + ' -> ' + aChange.Path;
-        lState := rsRenamed;
-      end;
     gcsUntracked: lState := rsUntracked;
     gcsConflicted: lState := rsConflicted;
   else
     lState := rsModified;
   end;
-  Result := Result + ' (' + lState + ')';
+  Result := aChange.Path + ' (' + lState + ')';
 end;
 
 procedure TfrmCommitDialog.btnCommitClick(aSender: TObject);
 var
   lError: string;
+  lFocused: TWinControl;
+  lCursor: TCursor;
+  lCommitted: Boolean;
 begin
-  if TryCommitSelection(lError) then
-  begin
-    fCommitWarning := lError;
-    ModalResult := mrOk;
-  end else begin
-    MessageDlg(lError, mtError, [mbOK], 0);
+  lFocused := ActiveControl;
+  lCursor := Screen.Cursor;
+  btnCommit.Enabled := False;
+  btnCancel.Enabled := False;
+  Screen.Cursor := crHourGlass;
+  try
+    lCommitted := TryCommitSelection(lError);
+  finally
+    Screen.Cursor := lCursor;
+    btnCancel.Enabled := True;
+    UpdateCommitState;
+    // Disabling a focused button takes focus away from it.
+    if (lFocused <> nil) and lFocused.Enabled then
+      ActiveControl := lFocused;
   end;
+  if not lCommitted then
+  begin
+    ShowCommitMessage(lError, mtError);
+    Exit;
+  end;
+  fCommitWarning := lError;
+  if lError <> '' then
+    ShowCommitMessage(lError, mtWarning);
+  ModalResult := mrOk;
 end;
 
 function TfrmCommitDialog.TryCommitSelection(out aError: string): Boolean;
@@ -120,11 +143,23 @@ begin
       end;
     // The Windows edit control represents paragraph breaks as CRLF.
     lMessage := StringReplace(memMessage.Text, #13#10, #10, [rfReplaceAll]);
-    Result := fGit.TryCommitSelected(edtRepository.Text, lMessage, lPaths.ToArray, aError);
+    Result := CommitPaths(edtRepository.Text, lMessage, lPaths.ToArray, aError);
   finally
     lPaths.Free;
   end;
 end;
+
+function TfrmCommitDialog.CommitPaths(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
+  out aError: string): Boolean;
+begin
+  Result := fGit.TryCommitSelected(aRepoRoot, aMessage, aPaths, aError);
+end;
+
+procedure TfrmCommitDialog.ShowCommitMessage(const aText: string; aType: TMsgDlgType);
+begin
+  MessageDlg(aText, aType, [mbOK], 0);
+end;
+
 procedure TfrmCommitDialog.FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
 begin
   if aKey = VK_ESCAPE then
@@ -136,28 +171,44 @@ end;
 
 procedure TfrmCommitDialog.lstFilesItemChecked(aSender: TObject; aItem: TListItem);
 begin
-  UpdateCommitEnabled;
+  UpdateCommitState;
 end;
 
 procedure TfrmCommitDialog.SelectionChanged(aSender: TObject);
 begin
-  UpdateCommitEnabled;
+  UpdateCommitState;
 end;
 
-procedure TfrmCommitDialog.UpdateCommitEnabled;
+function TfrmCommitDialog.MissingForCommit: string;
 var
+  lChecked: Boolean;
   i: Integer;
+begin
+  if lstFiles.Items.Count = 0 then
+    Exit(rsNoChanges);
+  lChecked := False;
+  for i := 0 to lstFiles.Items.Count - 1 do
+    if lstFiles.Items[i].Checked then
+    begin
+      lChecked := True;
+      Break;
+    end;
+  Result := '';
+  if not lChecked then
+    Result := rsCheckFile;
+  if Trim(memMessage.Text) = '' then
+    Result := Trim(Result + ' ' + rsEnterMessage);
+end;
+
+procedure TfrmCommitDialog.UpdateCommitState;
+var
+  lMissing: string;
 begin
   if fLoading then
     Exit;
-  btnCommit.Enabled := False;
-  if Trim(memMessage.Text) <> '' then
-    for i := 0 to lstFiles.Items.Count - 1 do
-      if lstFiles.Items[i].Checked then
-      begin
-        btnCommit.Enabled := True;
-        Exit;
-      end;
+  lMissing := MissingForCommit;
+  lblHint.Caption := lMissing;
+  btnCommit.Enabled := lMissing = '';
 end;
 
 function TfrmCommitDialog.LoadRepository(aGit: TGitClient; const aRepoRoot: string; out aError: string): Boolean;
@@ -191,10 +242,15 @@ begin
     finally
       lstFiles.Items.EndUpdate;
     end;
+    if lstFiles.Items.Count > 0 then
+    begin
+      lstFiles.Items[0].Selected := True;
+      lstFiles.Items[0].Focused := True;
+    end;
   finally
     fLoading := False;
   end;
-  UpdateCommitEnabled;
+  UpdateCommitState;
 end;
 
 class function TfrmCommitDialog.Execute(aOwner: TComponent; aGit: TGitClient; const aRepoRoot: string;
