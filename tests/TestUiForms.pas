@@ -340,6 +340,8 @@ type
     [TestCase('Status Filter', 'True')]
     procedure Keys_FormKeysWaitWhileAFilterListIsOpen(const aStatusFilter: Boolean);
     [Test]
+    procedure Keys_F6ReachesTheEmptyListMessage;
+    [Test]
     procedure StatusBar_JobProgressAndSummaryOutrankEmptyListAdvice;
     [Test]
     procedure StatusBar_FollowsTheEmptyListMessageOnEveryTransition;
@@ -350,6 +352,8 @@ type
     procedure HelpButtons_HaveAccessibleNamesThatSurviveANewHandle;
     [Test]
     procedure SettingsDrawer_MovesFocusInAndBackOnlyOnCommand;
+    [Test]
+    procedure Settings_TabFromAnInvalidFieldReportsItAndReturnsFocus;
   end;
 
 implementation
@@ -1134,7 +1138,7 @@ begin
   Assert.AreEqual('Not analyzed (10)', lForm.cboStatusFilter.Items[12]);
   Assert.AreEqual(Cardinal(0), lForm.RepoTree.RootNodeCount);
   Assert.Contains(lForm.stsMain.SimpleText, '10 not analyzed');
-  Assert.Contains(lForm.stsMain.SimpleText, 'Select Not analyzed or All, then Analyze Repos');
+  Assert.Contains(lForm.stsMain.SimpleText, 'Select Not analyzed or All, then Analyze Repos (F5).');
   for var i := 1 to 3 do
   begin
     lStatus := Default(TRepoStatus);
@@ -2639,7 +2643,9 @@ begin
     Assert.AreEqual('TSkAnimatedImage', lAnimation.ClassName);
     Assert.AreEqual(MulDiv(32, lForm.CurrentPPI, 96), lAnimation.Width);
     Assert.AreEqual(MulDiv(32, lForm.CurrentPPI, 96), lAnimation.Height);
-    lListTop := lForm.RepoTree.Top;
+    // Panels align only with window handles; the list's place on the form shows the strip's displacement.
+    lForm.HandleNeeded;
+    lListTop := RectInForm(lForm.RepoTree).Top;
 
     lEvent := Default(TUiEvent);
     lEvent.Kind := TUiEventKind.uekProgressStart;
@@ -2648,8 +2654,8 @@ begin
     lEvent.Text := 'Pulling 0 of 4 repositories';
     lForm.HandleEventForTest(lEvent);
     Assert.IsTrue(lForm.ActivityPanel.Visible);
-    Assert.IsTrue(lForm.RepoTree.Top - lListTop <= lForm.ActivityPanel.Height,
-      'The list moves down by no more than the strip height');
+    Assert.AreEqual(lForm.ActivityPanel.Height, RectInForm(lForm.RepoTree).Top - lListTop,
+      'The list moves down by the strip height');
     Assert.AreEqual(lEvent.Text, string(lForm.lblScanActivity.Caption));
     Assert.IsTrue(lForm.pbProgress.Visible);
     Assert.AreEqual(4, lForm.pbProgress.Max);
@@ -4228,48 +4234,71 @@ begin
     Assert.IsFalse(lText.ToLower.Contains('scan'), 'User-visible text still says scan: ' + lText);
 end;
 
+// Collects the live accelerators of the main form and its Folders pane and fails on the first clash.
+procedure AssertUniqueAccelerators(const aForm: TTestMainForm; const aState: string);
+var
+  g: TGarbos;
+  lSeen: TStringList;
+  lOwners: TArray<TComponent>;
+  lComponent: TComponent;
+  lCaption, lKey: string;
+begin
+  GC(lSeen, TStringList.Create, g);
+  lOwners := [aForm, aForm.FolderPane];
+  for var lOwner in lOwners do
+    for var i := 0 to lOwner.ComponentCount - 1 do
+    begin
+      lComponent := lOwner.Components[i];
+      if lComponent is TButton then
+        lCaption := TButton(lComponent).Caption
+      else if (lComponent is TStaticText) and (TStaticText(lComponent).FocusControl <> nil) then
+        lCaption := TStaticText(lComponent).Caption
+      else if lComponent is TCheckBox then
+        lCaption := TCheckBox(lComponent).Caption
+      else
+        Continue;
+      lKey := GetHotkey(lCaption).ToUpperInvariant;
+      if lKey = '' then
+        Continue;
+      Assert.AreEqual(-1, lSeen.IndexOfName(lKey), Format('%s: Alt+%s is used by %s and %s (%s)',
+        [aState, lKey, lSeen.Values[lKey], lComponent.Name, lCaption]));
+      lSeen.Values[lKey] := lComponent.Name;
+    end;
+end;
+
 procedure TUiFormTests.Accelerators_AreUniqueAcrossTheMainForm;
 var
   g: TGarbos;
   lForm: TTestMainForm;
-  lSeen: TStringList;
   lCommands: TArray<TButton>;
   lLabels: TArray<TStaticText>;
-
-  procedure AddCaption(const aOwnerName, aCaption: string);
-  var
-    lKey: string;
-  begin
-    lKey := GetHotkey(aCaption).ToUpperInvariant;
-    if lKey = '' then
-      Exit;
-    Assert.AreEqual(-1, lSeen.IndexOfName(lKey), Format('Alt+%s is used by %s and %s',
-      [lKey, lSeen.Values[lKey], aOwnerName]));
-    lSeen.Values[lKey] := aOwnerName;
-  end;
-
-  procedure AddControls(const aOwner: TComponent);
-  var
-    lComponent: TComponent;
-  begin
-    for var i := 0 to aOwner.ComponentCount - 1 do
-    begin
-      lComponent := aOwner.Components[i];
-      if lComponent is TButton then
-        AddCaption(lComponent.Name, TButton(lComponent).Caption)
-      else if (lComponent is TStaticText) and (TStaticText(lComponent).FocusControl <> nil) then
-        AddCaption(lComponent.Name, TStaticText(lComponent).Caption)
-      else if lComponent is TCheckBox then
-        AddCaption(lComponent.Name, TCheckBox(lComponent).Caption);
-    end;
-  end;
+  lRoot: string;
 begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseKeys-' + TPath.GetRandomFileName);
+  ForceDirectories(lRoot);
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lForm.FinishStartupForTest;
+    AssertUniqueAccelerators(lForm, 'idle');
+    // The captions that change with the state are read as the user meets them.
+    lForm.btnShowLog.Click;
+    Assert.AreEqual('Hide &log', lForm.btnShowLog.Caption);
+    lForm.ApplyExclusionsForTest(['RepoPulseNoSuchRepository']);
+    Assert.AreEqual('&Exclusions (1)...', lForm.btnExclusions.Caption);
+    lForm.cboStatusFilter.ItemIndex := Ord(TRepoFilter.rfAll);
+    lForm.cboStatusFilterChange(nil);
+    lForm.AddRepoForTest(TPath.Combine(lRoot, 'missing'));
+    lForm.btnAnalyzeRepos.Click;
+    Assert.AreEqual('&Cancel', lForm.btnScan.Caption, 'A job is running');
+    AssertUniqueAccelerators(lForm, 'job running, log shown, one exclusion');
+    lForm.WaitForIdleJobForTest(15000);
+  finally
+    g.Clear;
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
   GC(lForm, TTestMainForm.Create(nil), g);
-  GC(lSeen, TStringList.Create, g);
-  AddControls(lForm);
-  AddControls(lForm.FolderPane);
-  // The Update Repo list button reads Cancel while a job runs.
-  AddCaption('btnScan while a job runs', '&Cancel');
   lCommands := [lForm.btnScan, lForm.btnAnalyzeRepos, lForm.btnPullVisible, lForm.btnPushVisible,
     lForm.btnSettings, lForm.btnExclusions, lForm.btnClearFilters, lForm.btnShowLog, lForm.btnBrowseStart];
   for var lButton in lCommands do
@@ -4453,6 +4482,9 @@ begin
   lForm.HandleEventForTest(lEvent);
   Assert.AreEqual('Analyzing 3 of 8 repositories, 2 failed', string(lForm.lblScanActivity.Caption));
   Assert.AreEqual('Analyzing 3 of 8 repositories, 2 failed', lForm.stsMain.SimpleText);
+  // The throttled list refresh recounts the filters; it must not replace the progress text.
+  lForm.FlushRepoViewForTest;
+  Assert.AreEqual('Analyzing 3 of 8 repositories, 2 failed', lForm.stsMain.SimpleText, 'after the view is flushed');
   Assert.IsTrue(lActive = lForm.ActiveControl, 'Progress never moves focus');
 end;
 
@@ -4571,8 +4603,9 @@ end;
 
 procedure TUiFormTests.EmptyList_ExplainsEachCauseAndWhatToDo;
 const
-  cNoFolder = 'No folder is included. Check folders in the Folders pane (Alt+D), then choose Update Repo list.';
-  cNoRepositories = 'No repositories are known yet. Choose Update Repo list.';
+  cNoFolder = 'No folder is included. Check folders in the Folders pane (Alt+D), ' +
+    'then choose Update Repo list (Alt+U).';
+  cNoRepositories = 'No repositories are known yet. Choose Update Repo list (Alt+U).';
 var
   g: TGarbos;
   lForm: TTestMainForm;
@@ -4844,6 +4877,50 @@ begin
   end;
 end;
 
+procedure TUiFormTests.Keys_F6ReachesTheEmptyListMessage;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lKey: Word;
+  lRoot: string;
+  lSettings: TAppSettings;
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseEmpty-' + TPath.GetRandomFileName);
+  ForceDirectories(lRoot);
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    GC(lSettings, TAppSettings.Create, g);
+    lSettings.Load;
+    lSettings.FolderSelectionRules := [];
+    lSettings.Save;
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lForm.FinishStartupForTest;
+    Assert.IsTrue(lForm.lblEmptyList.Visible);
+    lForm.ShowOffscreenForTest;
+    try
+      lForm.ActiveControl := lForm.FolderPane.FolderTree;
+      lKey := VK_F6;
+      lForm.FormKeyDown(lForm, lKey, []);
+      Assert.IsTrue(lForm.ActiveControl = lForm.lblEmptyList, 'F6 reaches the message that explains the list');
+      lKey := VK_F6;
+      lForm.FormKeyDown(lForm, lKey, []);
+      Assert.IsTrue(lForm.ActiveControl = lForm.cboTargetName);
+      lKey := VK_F6;
+      lForm.FormKeyDown(lForm, lKey, [ssShift]);
+      Assert.IsTrue(lForm.ActiveControl = lForm.lblEmptyList, 'Shift+F6 comes back to the message');
+      lKey := VK_F6;
+      lForm.FormKeyDown(lForm, lKey, [ssShift]);
+      Assert.IsTrue(lForm.ActiveControl = lForm.FolderPane.FolderTree);
+    finally
+      lForm.HideAfterTest;
+    end;
+  finally
+    g.Clear;
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
+end;
+
 procedure TUiFormTests.StatusBar_JobProgressAndSummaryOutrankEmptyListAdvice;
 var
   g: TGarbos;
@@ -5075,6 +5152,42 @@ begin
     lForm.ActiveControl := lForm.edtThrottle;
     lForm.btnSettings.Click;
     Assert.IsTrue(lForm.ActiveControl = lForm.btnSettings, 'Closing from inside the drawer returns to the button');
+  finally
+    lForm.HideAfterTest;
+  end;
+end;
+
+procedure TUiFormTests.Settings_TabFromAnInvalidFieldReportsItAndReturnsFocus;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lStoredDepth: Integer;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.FinishStartupForTest;
+  lStoredDepth := lForm.StoredSettingsForTest.MaxDepth;
+  lForm.ShowOffscreenForTest;
+  try
+    lForm.btnSettings.Click;
+    // This thread's own keyboard focus; the window on the user's desktop that has focus keeps it.
+    Winapi.Windows.SetFocus(lForm.edtMaxDepth.Handle);
+    Assert.AreEqual(NativeUInt(lForm.edtMaxDepth.Handle), NativeUInt(GetFocus), 'The field has focus');
+    lForm.edtMaxDepth.SelectAll;
+    TypeText('abc');
+    Assert.AreEqual('abc', lForm.edtMaxDepth.Text);
+    PressKey(VK_TAB);
+    Assert.AreEqual(1, lForm.fSettingsErrorCount, 'Leaving the field with Tab reports the value');
+    Assert.AreEqual('Folder depth must be a whole number of 0 or more.', lForm.fLastSettingsError);
+    Assert.AreEqual(NativeUInt(lForm.edtMaxDepth.Handle), NativeUInt(GetFocus), 'Focus returns to the field');
+    Assert.IsTrue(lForm.ActiveControl = lForm.edtMaxDepth);
+    Assert.AreEqual(lStoredDepth, lForm.StoredSettingsForTest.MaxDepth, 'The stored setting is unchanged');
+    lForm.edtMaxDepth.SelectAll;
+    TypeText('3');
+    PressKey(VK_TAB);
+    Assert.AreEqual(1, lForm.fSettingsErrorCount, 'A valid value is accepted');
+    Assert.AreEqual(NativeUInt(lForm.btnBrowseStart.Handle), NativeUInt(GetFocus),
+      'Tab moves on to Traversal options');
+    Assert.AreEqual(3, lForm.StoredSettingsForTest.MaxDepth);
   finally
     lForm.HideAfterTest;
   end;

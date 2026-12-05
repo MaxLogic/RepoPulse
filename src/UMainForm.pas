@@ -324,8 +324,8 @@ resourcestring
   rsExclusionsCount = '&Exclusions (%d)...';
   rsVisibleRepositoryCount = 'Showing %d of %d known repositories.';
   rsEmptyNoFolderIncluded = 'No folder is included. Check folders in the Folders pane (Alt+D), ' +
-    'then choose Update Repo list.';
-  rsEmptyNoRepositoriesKnown = 'No repositories are known yet. Choose Update Repo list.';
+    'then choose Update Repo list (Alt+U).';
+  rsEmptyNoRepositoriesKnown = 'No repositories are known yet. Choose Update Repo list (Alt+U).';
   rsSearchFilterHelpName = 'Search Filter help';
   rsStatusFilterHelpName = 'Status Filter help';
   rsFormCaption = 'RepoPulse';
@@ -359,7 +359,7 @@ resourcestring
   rsFilterNoIssues = 'No issues';
   rsFilterAll = 'All';
   rsFilterNotAnalyzed = 'Not analyzed';
-  rsNotAnalyzedEmpty = '%d not analyzed. Select Not analyzed or All, then Analyze Repos.';
+  rsNotAnalyzedEmpty = '%d not analyzed. Select Not analyzed or All, then Analyze Repos (F5).';
   rsFilterCountFmt = '%s (%d)';
   rsPullAll = '&Pull all';
   rsPushAll = 'Pus&h all';
@@ -431,7 +431,8 @@ const
   rsStatusReady = 'Ready';
   rsStatusScanning = 'Working...';
   rsLoadingInventory = 'Loading saved repositories...';
-  rsAnalysisRequired = 'Analyze this repository before changing it.';
+  rsAnalysisRequired = 'Analyze this repository before changing it. Choose Analyze this repo in its menu, ' +
+    'or Analyze Repos (F5).';
   rsInventoryLoaded = 'Saved repositories loaded: %d';
   rsLastAnalyzed = 'Last analyzed %s';
   rsObservationNow = 'just now';
@@ -3198,14 +3199,18 @@ var
   lCurrent, lNext, lStep: Integer;
 begin
   lPanes[0] := FolderPane.FolderTree;
-  lPanes[1] := RepoTree;
+  // An empty list is explained by its message, so the list pane starts there.
+  if lblEmptyList.Visible then
+    lPanes[1] := lblEmptyList
+  else
+    lPanes[1] := RepoTree;
   lPanes[2] := cboTargetName;
   lCurrent := -1;
   if ActiveControl <> nil then
   begin
     if FolderPane.ContainsControl(ActiveControl) then
       lCurrent := 0
-    else if ActiveControl = RepoTree then
+    else if (ActiveControl = RepoTree) or (ActiveControl = lblEmptyList) then
       lCurrent := 1
     else if pnlFilterField.ContainsControl(ActiveControl) then
       lCurrent := 2;
