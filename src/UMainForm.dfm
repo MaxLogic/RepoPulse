@@ -6,6 +6,8 @@ object frmMain: TfrmMain
   ClientHeight = 720
   ClientWidth = 1338
   Color = clWindow
+  Constraints.MinHeight = 520
+  Constraints.MinWidth = 736
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -13
@@ -38,6 +40,7 @@ object frmMain: TfrmMain
     Font.Style = []
     ParentFont = False
     TabOrder = 0
+    OnResize = pnlToolbarResize
     object pnlToolbarContent: TPanel
       Left = 16
       Top = 8

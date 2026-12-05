@@ -127,6 +127,7 @@ type
     procedure FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
     procedure SettingsEditExit(aSender: TObject);
     procedure pnlRepoAreaResize(aSender: TObject);
+    procedure pnlToolbarResize(aSender: TObject);
     procedure btnBrowseStartClick(Sender: TObject);
     procedure btnScanClick(Sender: TObject);
     procedure btnAnalyzeReposClick(aSender: TObject);
@@ -159,6 +160,8 @@ type
       aNode: PVirtualNode; aColumn: TColumnIndex; aTextType: TVSTTextType);
     procedure tmrUiTimer(Sender: TObject);
   protected
+    procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
+    procedure ArrangeToolbar;
     procedure InvalidateRepositoryColors; virtual;
     procedure ApplyRepositoryExclusions(const aPatterns: TArray<string>);
     function RepositoryCachePath: string; virtual;
@@ -195,6 +198,7 @@ type
     fCacheLoading: Boolean;
     fCommitDialogOpen: Boolean;
     fValidatingSettings: Boolean;
+    fArrangingToolbar: Boolean;
     fCacheFilePath: string;
     fCancelToken: iCancelToken;
     fActionThreads: TList<TThread>;
@@ -589,7 +593,71 @@ begin
   UpdateBulkActionButtons;
   UpdateStatusFilterItems;
   InstallRepositoryAccessibility(RepoTree);
+  ArrangeToolbar;
   StartCacheLoad;
+end;
+
+procedure TfrmMain.ChangeScale(M, D: Integer; isDpiChange: Boolean);
+begin
+  inherited;
+  ArrangeToolbar;
+end;
+
+procedure TfrmMain.pnlToolbarResize(aSender: TObject);
+begin
+  ArrangeToolbar;
+end;
+
+procedure TfrmMain.ArrangeToolbar;
+
+  function OuterWidth(const aControl: TControl): Integer;
+  begin
+    Result := aControl.Width;
+    if aControl.AlignWithMargins then
+      Inc(Result, aControl.Margins.Left + aControl.Margins.Right);
+  end;
+
+  function OuterHeight(const aControl: TControl): Integer;
+  begin
+    Result := aControl.Height;
+    if aControl.AlignWithMargins then
+      Inc(Result, aControl.Margins.Top + aControl.Margins.Bottom);
+  end;
+
+var
+  lActionsWidth, lAvailable, lFieldsHeight, lActionsHeight, lHeight, i: Integer;
+begin
+  // The commands move to a second row when one row would overlap the filters.
+  if fArrangingToolbar or (pnlToolbarActions = nil) then
+    Exit;
+  fArrangingToolbar := True;
+  try
+    lActionsWidth := 0;
+    for i := 0 to pnlToolbarActions.ControlCount - 1 do
+      if pnlToolbarActions.Controls[i].Visible then
+        Inc(lActionsWidth, OuterWidth(pnlToolbarActions.Controls[i]));
+    lAvailable := pnlToolbar.ClientWidth - pnlToolbar.Padding.Left - pnlToolbar.Padding.Right;
+    lFieldsHeight := OuterHeight(pnlFilterField);
+    lActionsHeight := OuterHeight(btnScan);
+    if lAvailable < OuterWidth(pnlFilterField) + OuterWidth(pnlStatusFilter) + lActionsWidth then
+    begin
+      pnlToolbarActions.Align := alBottom;
+      pnlToolbarActions.Height := lActionsHeight;
+      lHeight := lFieldsHeight + lActionsHeight;
+    end else
+    begin
+      pnlToolbarActions.Align := alRight;
+      pnlToolbarActions.Width := lActionsWidth;
+      lHeight := lFieldsHeight;
+      if lActionsHeight > lHeight then
+        lHeight := lActionsHeight;
+    end;
+    Inc(lHeight, pnlToolbar.Padding.Top + pnlToolbar.Padding.Bottom);
+    if pnlToolbar.Height <> lHeight then
+      pnlToolbar.Height := lHeight;
+  finally
+    fArrangingToolbar := False;
+  end;
 end;
 
 procedure TfrmMain.FormDestroy(Sender: TObject);

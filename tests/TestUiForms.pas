@@ -324,6 +324,9 @@ type
     procedure EmptyList_ExplainsEachCauseAndWhatToDo;
     [Test]
     procedure EmptyList_HidesWhenRowsArriveWithoutMovingFocus;
+    [TestCase('96 DPI', '2,2')]
+    [TestCase('150 percent', '3,2')]
+    procedure Toolbar_KeepsEveryControlVisibleAtNarrowWidths(const aScaleM, aScaleD: Integer);
   end;
 
 implementation
@@ -4521,6 +4524,103 @@ begin
     TTestMainForm.CachePathForTest := '';
     TDirectory.Delete(lRoot, True);
   end;
+end;
+
+function RectInForm(const aControl: TControl): TRect;
+var
+  lControl: TControl;
+begin
+  Result := aControl.BoundsRect;
+  lControl := aControl.Parent;
+  while (lControl <> nil) and not (lControl is TCustomForm) do
+  begin
+    Result.Offset(lControl.Left, lControl.Top);
+    lControl := lControl.Parent;
+  end;
+end;
+
+procedure AssertToolbarLayout(const aForm: TTestMainForm; const aWidthName: string);
+var
+  lControls: TArray<TControl>;
+  lToolbar, lFirst, lSecond, lOverlap: TRect;
+  i, j: Integer;
+begin
+  lControls := [aForm.cboTargetName, aForm.btnFilterHelp, aForm.btnExclusions, aForm.lblStatusFilter,
+    aForm.cboStatusFilter, aForm.btnStatusFilterHelp, aForm.btnScan, aForm.btnAnalyzeRepos,
+    aForm.btnPullVisible, aForm.btnPushVisible, aForm.btnSettings];
+  lToolbar := RectInForm(aForm.pnlToolbar);
+  Assert.IsTrue(lToolbar.Right <= aForm.ClientWidth, aWidthName + ': toolbar wider than the window');
+  for i := 0 to High(lControls) do
+  begin
+    lFirst := RectInForm(lControls[i]);
+    Assert.IsTrue(lControls[i].Visible and (lFirst.Width > 0) and (lFirst.Height > 0),
+      aWidthName + ': ' + lControls[i].Name + ' is not shown');
+    Assert.IsTrue((lFirst.Left >= lToolbar.Left) and (lFirst.Right <= lToolbar.Right) and
+      (lFirst.Top >= lToolbar.Top) and (lFirst.Bottom <= lToolbar.Bottom),
+      Format('%s: %s is cut off (%d,%d,%d,%d) in toolbar (%d,%d,%d,%d)', [aWidthName, lControls[i].Name,
+      lFirst.Left, lFirst.Top, lFirst.Right, lFirst.Bottom,
+      lToolbar.Left, lToolbar.Top, lToolbar.Right, lToolbar.Bottom]));
+    for j := i + 1 to High(lControls) do
+    begin
+      lSecond := RectInForm(lControls[j]);
+      Assert.IsFalse(IntersectRect(lOverlap, lFirst, lSecond),
+        aWidthName + ': ' + lControls[i].Name + ' overlaps ' + lControls[j].Name);
+    end;
+  end;
+end;
+
+procedure TUiFormTests.Toolbar_KeepsEveryControlVisibleAtNarrowWidths(const aScaleM, aScaleD: Integer);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lList: TList;
+  lOrder: TStringList;
+  lSingleRowHeight: Integer;
+  lDesignedWidthFits: Boolean;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  // Alignment runs only on window handles, so the form is shown off screen briefly.
+  lForm.ShowOffscreenForTest;
+  try
+    if aScaleM <> aScaleD then
+      lForm.ScaleBy(aScaleM, aScaleD);
+    // Windows caps a window at the screen size, so 150 percent may not reach the designed width.
+    lForm.ClientWidth := MulDiv(1338, aScaleM, aScaleD);
+    lDesignedWidthFits := lForm.ClientWidth = MulDiv(1338, aScaleM, aScaleD);
+    AssertToolbarLayout(lForm, 'designed width');
+    if lDesignedWidthFits then
+      Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'One row fits at the designed width');
+    lSingleRowHeight := MulDiv(68, aScaleM, aScaleD);
+
+    lForm.ClientWidth := MulDiv(1044, aScaleM, aScaleD);
+    AssertToolbarLayout(lForm, '1044 px');
+    Assert.IsTrue(lForm.pnlToolbarActions.Align = alBottom, 'The commands move to a second row');
+    Assert.IsTrue(lForm.pnlToolbar.Height > lSingleRowHeight + 1, 'The toolbar grows for the second row');
+
+    lForm.Width := 1;
+    Assert.AreEqual(Integer(lForm.Constraints.MinWidth), lForm.Width, 'The window has a minimum width');
+    Assert.AreEqual(MulDiv(736, aScaleM, aScaleD), Integer(lForm.Constraints.MinWidth), 'The minimum width scales');
+    AssertToolbarLayout(lForm, 'minimum width');
+
+    lForm.ClientWidth := MulDiv(1338, aScaleM, aScaleD);
+    AssertToolbarLayout(lForm, 'widened again');
+    if lDesignedWidthFits then
+    begin
+      Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'Widening restores one row');
+      Assert.AreEqual(lSingleRowHeight, lForm.pnlToolbar.Height);
+    end;
+  finally
+    lForm.HideAfterTest;
+  end;
+
+  GC(lList, TList.Create, g);
+  GC(lOrder, TStringList.Create, g);
+  lForm.pnlToolbar.GetTabOrderList(lList);
+  for var lItem in lList do
+    if TWinControl(lItem).TabStop and not (TObject(lItem) is TPanel) then
+      lOrder.Add(TWinControl(lItem).Name);
+  Assert.AreEqual('cboTargetName,btnFilterHelp,btnExclusions,cboStatusFilter,btnStatusFilterHelp,' +
+    'btnScan,btnAnalyzeRepos,btnPullVisible,btnPushVisible,btnSettings', lOrder.CommaText);
 end;
 
 initialization
