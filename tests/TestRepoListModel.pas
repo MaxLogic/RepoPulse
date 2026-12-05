@@ -281,6 +281,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAttention);
     for i := 0 to 999 do
     begin
       lStatus := MakeStatus(i, Odd(i), (i mod 3) = 0, (i mod 5) = 0);
@@ -304,6 +305,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAttention);
     lStatus := MakeStatus(7, True, False, True);
     lModel.AddOrUpdate(lStatus, 'First display');
     Assert.AreEqual(1, lModel.Count);
@@ -349,6 +351,7 @@ var
 begin
   lModel := TRepoListModel.Create;
   try
+    lModel.SetFilter(TRepoListFilter.rlfAttention);
     lStatus := MakeStatus(9, False, False, False);
     lModel.AddWaiting(lStatus.RepoRoot, 'Waiting');
     Assert.AreEqual(0, lModel.VisibleCount, 'Waiting is not a problem');

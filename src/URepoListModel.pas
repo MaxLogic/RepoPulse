@@ -212,7 +212,7 @@ begin
   fItems := TList<TRepoListItem>.Create;
   fVisible := TList<Integer>.Create;
   fIndexByRoot := TDictionary<string, Integer>.Create(TIStringComparer.Ordinal);
-  fFilter := TRepoListFilter.rlfAttention;
+  fFilter := TRepoListFilter.rlfAll;
   fSearch := TFilterEx.Create('');
 end;
 
