@@ -73,6 +73,10 @@ type
     function TryReadRealignRef(const aRepoRoot: string; const aArgs: TArray<string>; out aValue: string;
       out aError: string): Boolean;
     function TryCheckUntrackedInTheWay(const aRepoRoot, aTargetCommit: string; out aError: string): Boolean;
+    function TryReadRealignList(const aRepoRoot: string; const aArgs: TArray<string>; out aItems: TArray<string>;
+      out aError: string): Boolean;
+    function TryReadRewrittenPaths(const aRepoRoot, aTargetCommit: string;
+      const aPaths, aReplacedSubmodules: TList<string>; out aError: string): Boolean;
   public
     function TryRunGit(const aRepo: string; const aArgs: TArray<string>; out aResult: TGitResult;
       out aError: string; const aTimeoutMs: Cardinal = 0): Boolean;
@@ -1201,37 +1205,94 @@ begin
     aError := 'failed to count the local commits';
 end;
 
+function TGitClient.TryReadRealignList(const aRepoRoot: string; const aArgs: TArray<string>;
+  out aItems: TArray<string>; out aError: string): Boolean;
+var
+  lRes: TGitResult;
+begin
+  // For commands run with -z: NUL-separated items.
+  aItems := [];
+  if not TryRunGit(aRepoRoot, aArgs, lRes, aError, 0) then
+    Exit(False);
+  Result := lRes.ExitCode = 0;
+  if Result then
+    aItems := lRes.OutputText.Split([#0], TStringSplitOptions.ExcludeEmpty)
+  else begin
+    aError := lRes.OutputText.Trim;
+  end;
+end;
+
+function TGitClient.TryReadRewrittenPaths(const aRepoRoot, aTargetCommit: string;
+  const aPaths, aReplacedSubmodules: TList<string>; out aError: string): Boolean;
+const
+  cGitLinkMode = '160000';
+var
+  g: TGarbos;
+  lNotInTarget: THashSet<string>;
+  lRaw, lChanged, lMeta: TArray<string>;
+  lPath: string;
+  i: Integer;
+begin
+  // The target paths "reset --hard" can write: those where the index differs from the target, and those
+  // changed in the working tree. Paths equal in all three stay untouched, which bounds the check.
+  if not TryReadRealignList(aRepoRoot, ['diff-index', '--cached', '--raw', '--no-renames', '-z', aTargetCommit,
+    '--'], lRaw, aError) then
+    Exit(False);
+  GC(lNotInTarget, THashSet<string>.Create(TFastCaseAwareComparer.OrdinalIgnoreCase), g);
+  i := 0;
+  while i < Length(lRaw) do
+  begin
+    // ":<target mode> <index mode> <target id> <index id> <status>", then the path.
+    lMeta := lRaw[i].Split([' ']);
+    if (Length(lMeta) <> 5) or (i + 1 >= Length(lRaw)) then
+    begin
+      aError := 'failed to compare the index with the target commit';
+      Exit(False);
+    end;
+    lPath := lRaw[i + 1];
+    if lMeta[4] = 'A' then
+      lNotInTarget.Add(lPath)
+    else begin
+      aPaths.Add(lPath);
+      if (lMeta[1] = cGitLinkMode) and (lMeta[0] <> ':' + cGitLinkMode) then
+        aReplacedSubmodules.Add(lPath);
+    end;
+    Inc(i, 2);
+  end;
+
+  if not TryReadRealignList(aRepoRoot, ['diff-files', '--name-only', '--no-renames', '-z'], lChanged, aError) then
+    Exit(False);
+  for lPath in lChanged do
+  begin
+    if not lNotInTarget.Contains(lPath) then
+      aPaths.Add(lPath);
+  end;
+  Result := True;
+end;
+
 function TGitClient.TryCheckUntrackedInTheWay(const aRepoRoot, aTargetCommit: string;
   out aError: string): Boolean;
 var
   g: TGarbos;
-  lAdded, lIndex, lUntracked: TGitResult;
+  lPaths, lReplacedSubmodules: TList<string>;
+  lIndex, lUntracked: TArray<string>;
   lTracked: THashSet<string>;
   lPath, lPart, lPrefix, lFullPath: string;
   lParts: TArray<string>;
   i: Integer;
 begin
   // "reset --hard" silently replaces untracked and ignored files where the target has a tracked path.
-  if not TryRunGit(aRepoRoot, ['diff-index', '--cached', '--name-only', '--no-renames', '--diff-filter=D',
-    '-z', aTargetCommit, '--'], lAdded, aError, 0) then
+  GC(lPaths, TList<string>.Create, g);
+  GC(lReplacedSubmodules, TList<string>.Create, g);
+  if not TryReadRewrittenPaths(aRepoRoot, aTargetCommit, lPaths, lReplacedSubmodules, aError) then
     Exit(False);
-  if lAdded.ExitCode <> 0 then
-  begin
-    aError := lAdded.OutputText.Trim;
+  if not TryReadRealignList(aRepoRoot, ['ls-files', '-z'], lIndex, aError) then
     Exit(False);
-  end;
-  if not TryRunGit(aRepoRoot, ['ls-files', '-z'], lIndex, aError, 0) then
-    Exit(False);
-  if lIndex.ExitCode <> 0 then
-  begin
-    aError := lIndex.OutputText.Trim;
-    Exit(False);
-  end;
   GC(lTracked, THashSet<string>.Create(TFastCaseAwareComparer.OrdinalIgnoreCase), g);
-  for lPath in lIndex.OutputText.Split([#0], TStringSplitOptions.ExcludeEmpty) do
+  for lPath in lIndex do
     lTracked.Add(lPath);
 
-  for lPath in lAdded.OutputText.Split([#0], TStringSplitOptions.ExcludeEmpty) do
+  for lPath in lPaths do
   begin
     lPrefix := '';
     lParts := lPath.Split(['/']);
@@ -1251,10 +1312,16 @@ begin
     end;
     if DirectoryExists(lFullPath) then
     begin
-      if not TryRunGit(aRepoRoot, ['ls-files', '--others', '-z', '--', ':(literal)' + lPath], lUntracked,
-        aError, 0) then
+      // Git does not list what a submodule holds, and replacing a submodule removes its whole folder.
+      if lReplacedSubmodules.Contains(lPath) and not TDirectory.IsEmpty(lFullPath) then
+      begin
+        aError := Format(rsRealignUntrackedInTheWay, [lPath]);
         Exit(False);
-      if (lUntracked.ExitCode <> 0) or (lUntracked.OutputText <> '') then
+      end;
+      if not TryReadRealignList(aRepoRoot, ['ls-files', '--others', '-z', '--', ':(literal)' + lPath], lUntracked,
+        aError) then
+        Exit(False);
+      if Length(lUntracked) > 0 then
       begin
         aError := Format(rsRealignUntrackedInTheWay, [lPath]);
         Exit(False);

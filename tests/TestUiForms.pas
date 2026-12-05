@@ -9,7 +9,7 @@ uses
   Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.Menus,
   Vcl.StdCtrls, Vcl.VirtualImageList,
   VirtualTrees.Types,
-  DUnitX.TestFramework,
+  DUnitX.TestFramework, maxLogic.ioutils,
   UAppSettings, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoBadges, URepoCache,
   URepoListModel, URepoScanner, URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp, UTextDetailsDialog,
   UTortoiseGit, UUiEventQueue;
@@ -192,6 +192,11 @@ type
     procedure Realign_ConfirmationNamesDiscardedCommitsAndUncommittedChanges;
     [Test]
     procedure Realign_StopsWhenTheRepositoryDiffersFromTheConfirmation;
+    [TestCase('Tracked file replaced by a folder', 'a.txt,a.txt\keep.log')]
+    [TestCase('Tracked folder replaced by a file', 'd,d')]
+    [TestCase('Submodule that the target has as a file', 'm,m\keep.log')]
+    [TestCase('Nested tracked folder replaced by a file', 'n/d,n\d')]
+    procedure Realign_KeepsUntrackedContentBehindATrackedPath(const aPath, aPrecious: string);
     [Test]
     procedure PullAndPush_NeedATrackingUpstreamNotOnlyAComparisonRef;
     [TestCase('Alert', 'True,False')]
@@ -2607,6 +2612,85 @@ begin
   finally
     g.Clear;
     TTestMainForm.CachePathForTest := '';
+    // Git marks object files read-only.
+    for var lFile in TDirectory.GetFiles(lRoot, '*', TSearchOption.soAllDirectories) do
+      SetFileAttributes(PChar(lFile), FILE_ATTRIBUTE_NORMAL);
+    TDirectory.Delete(lRoot, True);
+  end;
+end;
+
+procedure TUiFormTests.Realign_KeepsUntrackedContentBehindATrackedPath(const aPath, aPrecious: string);
+var
+  g: TGarbos;
+  lGit: TGitClient;
+  lState: TRealignState;
+  lRoot, lRemote, lRepo, lNested, lPrecious, lHead, lError: string;
+
+  procedure Configure(const aRepo: string);
+  begin
+    RunFixtureGit(lGit, aRepo, ['config', 'user.name', 'RepoPulse Test']);
+    RunFixtureGit(lGit, aRepo, ['config', 'user.email', 'repopulse@example.invalid']);
+    RunFixtureGit(lGit, aRepo, ['config', 'core.autocrlf', 'false']);
+  end;
+
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseRealignPath-' + TPath.GetRandomFileName);
+  lRemote := TPath.Combine(lRoot, 'remote.git');
+  lRepo := TPath.Combine(lRoot, 'work');
+  lNested := TPath.Combine(lRepo, 'm');
+  lPrecious := TPath.Combine(lRepo, aPrecious);
+  ForceDirectories(lRemote);
+  ForceDirectories(TPath.Combine(lRepo, 'd'));
+  try
+    GC(lGit, TGitClient.Create, g);
+    RunFixtureGit(lGit, lRemote, ['init', '--bare', '--initial-branch=main']);
+    RunFixtureGit(lGit, lRepo, ['init', '--initial-branch=main']);
+    Configure(lRepo);
+    TFile.WriteAllText(TPath.Combine(lRepo, '.gitignore'), '*.log', TEncoding.ASCII);
+    TFile.WriteAllText(TPath.Combine(lRepo, 'a.txt'), 'published', TEncoding.ASCII);
+    TFile.WriteAllText(CombinePath([lRepo, 'd', 'f.txt']), 'published', TEncoding.ASCII);
+    ForceDirectories(CombinePath([lRepo, 'n', 'd']));
+    TFile.WriteAllText(CombinePath([lRepo, 'n', 'd', 'f.txt']), 'published', TEncoding.ASCII);
+    TFile.WriteAllText(lNested, 'published', TEncoding.ASCII);
+    RunFixtureGit(lGit, lRepo, ['add', '.']);
+    RunFixtureGit(lGit, lRepo, ['commit', '-m', 'published']);
+    RunFixtureGit(lGit, lRepo, ['remote', 'add', 'origin', lRemote]);
+    RunFixtureGit(lGit, lRepo, ['push', '-u', 'origin', 'main']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'local']);
+
+    if aPath = 'a.txt' then
+    begin
+      TFile.Delete(TPath.Combine(lRepo, 'a.txt'));
+      ForceDirectories(TPath.Combine(lRepo, 'a.txt'));
+    end else if aPath = 'd' then
+    begin
+      TDirectory.Delete(TPath.Combine(lRepo, 'd'), True);
+    end else if aPath = 'n/d' then
+    begin
+      TDirectory.Delete(CombinePath([lRepo, 'n', 'd']), True);
+    end else begin
+      // A clean nested repository: its ignored file does not show in the status of either repository.
+      RunFixtureGit(lGit, lRepo, ['rm', '--quiet', 'm']);
+      ForceDirectories(lNested);
+      RunFixtureGit(lGit, lNested, ['init', '--initial-branch=main']);
+      Configure(lNested);
+      TFile.WriteAllText(TPath.Combine(lNested, '.gitignore'), '*.log', TEncoding.ASCII);
+      RunFixtureGit(lGit, lNested, ['add', '.gitignore']);
+      RunFixtureGit(lGit, lNested, ['commit', '-m', 'nested']);
+      RunFixtureGit(lGit, lRepo, ['add', 'm']);
+      RunFixtureGit(lGit, lRepo, ['commit', '-m', 'm becomes a submodule']);
+    end;
+    TFile.WriteAllText(lPrecious, 'precious', TEncoding.ASCII);
+
+    lHead := RunFixtureGit(lGit, lRepo, ['rev-parse', 'HEAD']);
+    Assert.IsTrue(lGit.TryReadRealignState(lRepo, 'origin/main', lState, lError), lError);
+    Assert.IsFalse(lGit.TryRealignConfirmed(lRepo, lState, lError), 'Realign must refuse');
+    Assert.Contains(lError, 'untracked file or folder "' + aPath + '"');
+    Assert.Contains(lError, 'Nothing was reset');
+    Assert.AreEqual(lHead, RunFixtureGit(lGit, lRepo, ['rev-parse', 'HEAD']), 'HEAD must stay');
+    Assert.AreEqual(lHead, RunFixtureGit(lGit, lRepo, ['rev-parse', 'refs/heads/main']), 'Branch must stay');
+    Assert.AreEqual('precious', TFile.ReadAllText(lPrecious));
+  finally
     // Git marks object files read-only.
     for var lFile in TDirectory.GetFiles(lRoot, '*', TSearchOption.soAllDirectories) do
       SetFileAttributes(PChar(lFile), FILE_ATTRIBUTE_NORMAL);
