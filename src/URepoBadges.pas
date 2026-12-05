@@ -225,16 +225,18 @@ end;
 
 procedure AddSyncBadges(const aBadges: TList<TRepoBadge>; const aStatus: TRepoStatus);
 var
-  lDivergedShown: Boolean;
+  lDivergedShown, lNoTracking: Boolean;
 begin
   lDivergedShown := False;
+  lNoTracking := aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, '(detached)');
+  if aStatus.HasOrigin and lNoTracking and (aStatus.Upstream <> '') then
+    AddBadge(aBadges, rsBadgeNoUpstream, True);
   // A failed fetch leaves the locally computed counts valid, so their badge stays beside it.
   if aStatus.FetchFailed then
     AddBadge(aBadges, rsBadgeFetchFailed, True);
   if not aStatus.HasOrigin then
     AddBadge(aBadges, rsBadgeNoOrigin, True)
-  else if (aStatus.Upstream = '') or (aStatus.UpstreamIsFallback and
-    not SameText(aStatus.Branch, '(detached)')) then
+  else if aStatus.Upstream = '' then
     AddBadge(aBadges, rsBadgeNoUpstream, True)
   else if aStatus.UnrelatedHistory then
     AddBadge(aBadges, rsBadgeUnrelatedHistory, True)
@@ -246,7 +248,7 @@ begin
     AddBadge(aBadges, Format(rsBadgeBehind, [aStatus.Behind]), True)
   else if aStatus.Ahead > 0 then
     AddBadge(aBadges, Format(rsBadgeAhead, [aStatus.Ahead]), True)
-  else if not aStatus.FetchFailed then
+  else if not aStatus.FetchFailed and not lNoTracking then
     AddBadge(aBadges, rsBadgeSyncOk, False);
 
   // The Diverged badge already says that the upstream cannot be fast-forwarded to.

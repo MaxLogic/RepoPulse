@@ -177,6 +177,7 @@ type
     fOperationCaption: string;
     fCacheLoadThread: TThread;
     fCacheLoading: Boolean;
+    fCommitDialogOpen: Boolean;
     fCacheFilePath: string;
     fCancelToken: iCancelToken;
     fActionThreads: TList<TThread>;
@@ -273,7 +274,8 @@ uses
 {$R *.dfm}
 
 resourcestring
-  rsNoMatchingRepositories = 'No repositories match the current filters. Clear search and status filters, change folder selection, or open Exclusions.';
+  rsNoMatchingPrefix = 'No repositories match the current filters.';
+  rsNoMatchingRepositories = 'Clear search and status filters, change folder selection, or open Exclusions.';
   rsExclusions = '&Exclusions...';
   rsExclusionsCount = '&Exclusions (%d)...';
   rsVisibleRepositoryCount = 'Showing %d of %d known repositories.';
@@ -302,7 +304,7 @@ resourcestring
   rsFilterNoIssues = 'No issues';
   rsFilterAll = 'All';
   rsFilterNotAnalyzed = 'Not analyzed';
-  rsNotAnalyzedEmpty = 'No repositories match the current filters. %d not analyzed. Select Not analyzed or All, then Analyze Repos.';
+  rsNotAnalyzedEmpty = '%d not analyzed. Select Not analyzed or All, then Analyze Repos.';
   rsFilterCountFmt = '%s (%d)';
   rsPullAll = 'Pull all';
   rsPushAll = 'Push all';
@@ -976,10 +978,10 @@ begin
   if (fRepoListModel.Count > 0) and (fRepoListModel.VisibleCount = 0) then
   begin
     if lCounts[TRepoFilter.rfNotAnalyzed] > 0 then
-      UpdateStatusText(Format(rsNotAnalyzedEmpty, [lCounts[TRepoFilter.rfNotAnalyzed]]))
+      UpdateStatusText(rsNoMatchingPrefix + ' ' + Format(rsNotAnalyzedEmpty, [lCounts[TRepoFilter.rfNotAnalyzed]]))
     else
-      UpdateStatusText(rsNoMatchingRepositories);
-  end else if stsMain.SimpleText.StartsWith('No repositories match the current filters.') then
+      UpdateStatusText(rsNoMatchingPrefix + ' ' + rsNoMatchingRepositories);
+  end else if stsMain.SimpleText.StartsWith(rsNoMatchingPrefix) then
     UpdateStatusText(Format(rsVisibleRepositoryCount,
       [fRepoListModel.VisibleCount, fRepoListModel.Count]));
 end;
@@ -1801,7 +1803,7 @@ end;
 
 function TfrmMain.RepositoryJobBlocked: Boolean;
 begin
-  Result := fShuttingDown or fCacheLoading or (fScanThread <> nil) or
+  Result := fShuttingDown or fCacheLoading or fCommitDialogOpen or (fScanThread <> nil) or
     fBulkActionRunning or (fActionBusyCount > 0) or (fQueue.Count > 0);
 end;
 
@@ -2351,11 +2353,13 @@ begin
   if aAction = TRepoAction.raCommit then
   begin
     lError := '';
-    BeginActionBusy;
+    fCommitDialogOpen := True;
+    UpdateBulkActionButtons;
     try
       lCommitted := TfrmCommitDialog.Execute(Self, fGit, aRepoRoot, lError);
     finally
-      EndActionBusy;
+      fCommitDialogOpen := False;
+      UpdateBulkActionButtons;
       SelectRepoRoot(aRepoRoot);
       if RepoTree.CanFocus then
         RepoTree.SetFocus;

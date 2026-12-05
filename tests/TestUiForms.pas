@@ -6,11 +6,11 @@ uses
   System.Classes, System.DateUtils, System.Diagnostics, System.Generics.Collections, System.IOUtils, System.SyncObjs,
   System.SysUtils, System.Types, System.UITypes,
   Winapi.ActiveX, Winapi.Messages, Winapi.OleAcc, Winapi.Windows,
-  Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.Menus,
+  Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.Menus,
   Vcl.StdCtrls, Vcl.VirtualImageList,
   VirtualTrees.Types,
   DUnitX.TestFramework, maxLogic.ioutils,
-  UAppSettings, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoBadges, URepoCache,
+  UAppSettings, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoBadges, URepoCache,
   URepoListModel, URepoScanner, URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp, UTextDetailsDialog,
   UTortoiseGit, UUiEventQueue;
 
@@ -26,10 +26,15 @@ type
     class var CachePathForTest: string;
   public
     fColorInvalidations: Integer;
+    fCommitDialogSeen: Boolean;
+    fCommitDialogCancel: Boolean;
+    fCommitDialogTicks: Integer;
+    fCommitDialogError: string;
     fBulkSummaryCount: Integer;
     fImmediateErrorCount: Integer;
     fLastDialogCaption: string;
     fLastDialogText: string;
+    procedure DriveCommitDialog(Sender: TObject);
     procedure AddRepoForTest(const aRepoRoot: string);
     procedure ApplyExclusionsForTest(const aPatterns: TArray<string>);
     function SelectedRootForTest: string;
@@ -132,6 +137,16 @@ type
     procedure Filters_KeepCountsCurrentAfterResultsAndCompletion;
     [Test]
     procedure StatusFilter_SurvivesRestart;
+    [TestCase('Clean', '0')]
+    [TestCase('Dirty', '1')]
+    [TestCase('Ahead', '2')]
+    [TestCase('Diverged', '3')]
+    [TestCase('No upstream', '4')]
+    procedure RepositoryBadgeAndName_Agree(const aMode: Integer);
+    [TestCase('Confirm', '0')]
+    [TestCase('Cancel', '1')]
+    [TestCase('Hook rejects', '2')]
+    procedure RepositoryPopup_OpensSelectiveCommit(const aMode: Integer);
     [Test]
     procedure StatusFilter_ReadsOldOrdinalAndDefaultsToAll;
     [Test]
@@ -141,6 +156,8 @@ type
     procedure StatusFilter_InvalidSavedIndexUsesAttention(const aIndex: Integer);
     [Test]
     procedure Filters_ExplainEmptyResultsAndCanBeCleared;
+    [Test]
+    procedure Exclusions_ButtonReflectsSavedPatternsAndApply;
     [Test]
     procedure Folders_ProjectCachedRowsAndKeepJobsIdle;
     [Test]
@@ -491,6 +508,205 @@ begin
   end;
 end;
 
+procedure TTestMainForm.DriveCommitDialog(Sender: TObject);
+var
+  lDialog: TfrmCommitDialog;
+  lForm: TForm;
+  lKey: Word;
+begin
+  Inc(fCommitDialogTicks);
+  for var i := 0 to Screen.FormCount - 1 do
+  begin
+    lForm := Screen.Forms[i];
+    if not (fsModal in lForm.FormState) then
+      Continue;
+    if (lForm is TfrmCommitDialog) and (lForm.Owner = Self) then
+    begin
+      if fCommitDialogSeen then
+        Continue;
+      lDialog := TfrmCommitDialog(lForm);
+      fCommitDialogSeen := True;
+      if fCommitDialogCancel then
+      begin
+        lKey := VK_ESCAPE;
+        lDialog.FormKeyDown(lDialog, lKey, []);
+      end else begin
+        lDialog.memMessage.Text := 'fix';
+        lDialog.btnCommit.Click;
+        if lDialog.ModalResult = mrNone then
+          lDialog.ModalResult := mrCancel;
+      end;
+      TTimer(Sender).Enabled := False;
+      Exit;
+    end else if fCommitDialogSeen then
+    begin
+      for var j := 0 to lForm.ComponentCount - 1 do
+        if lForm.Components[j] is TLabel then
+          fCommitDialogError := fCommitDialogError + ' ' + TLabel(lForm.Components[j]).Caption;
+      lForm.ModalResult := mrOk;
+      Exit;
+    end else if fCommitDialogTicks >= 160 then
+    begin
+      // Bound a regression to the wrong modal dialog instead of hanging the suite.
+      lForm.ModalResult := mrCancel;
+      TTimer(Sender).Enabled := False;
+      Exit;
+    end;
+  end;
+end;
+
+procedure TUiFormTests.RepositoryPopup_OpensSelectiveCommit(const aMode: Integer);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lGit: TGitClient;
+  lTimer: TTimer;
+  lStatus: TRepoStatus;
+  lRoot, lRepo, lHead, lText: string;
+  lOldDialogs: Boolean;
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseCommitMenu-' + TPath.GetRandomFileName);
+  lRepo := TPath.Combine(lRoot, 'repo');
+  ForceDirectories(lRepo);
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    GC(lGit, TGitClient.Create, g);
+    RunFixtureGit(lGit, lRepo, ['init', '--initial-branch=main']);
+    RunFixtureGit(lGit, lRepo, ['config', 'user.name', 'RepoPulse Test']);
+    RunFixtureGit(lGit, lRepo, ['config', 'user.email', 'repopulse@example.invalid']);
+    TFile.WriteAllText(TPath.Combine(lRepo, 'a.txt'), 'before');
+    RunFixtureGit(lGit, lRepo, ['add', 'a.txt']);
+    RunFixtureGit(lGit, lRepo, ['commit', '-m', 'fixture']);
+    lHead := RunFixtureGit(lGit, lRepo, ['rev-parse', 'HEAD']);
+    TFile.WriteAllText(TPath.Combine(lRepo, 'a.txt'), 'after');
+    TFile.WriteAllText(TPath.Combine(lRepo, 'new.txt'), 'untracked');
+    if aMode = 2 then
+    begin
+      RunFixtureGit(lGit, lRepo, ['config', 'core.hooksPath', '.git/test-hooks']);
+      ForceDirectories(TPath.Combine(lRepo, '.git/test-hooks'));
+      TFile.WriteAllText(TPath.Combine(lRepo, '.git/test-hooks/pre-commit'),
+        '#!/bin/sh'#10'echo fixture-hook-rejected >&2'#10'exit 1'#10, TEncoding.ASCII);
+    end;
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lForm.FinishStartupForTest;
+    lStatus := Default(TRepoStatus);
+    lStatus.RepoRoot := lRepo;
+    lStatus.Branch := 'main';
+    lStatus.IsDirty := True;
+    lStatus.HasProblem := True;
+    lStatus.IsCached := True;
+    lForm.AddStatusForTest(lStatus);
+    lForm.RepoActionsPopup(nil);
+    Assert.AreEqual('Commit...', lForm.miRepoCommit.Caption);
+    Assert.IsFalse(lForm.miRepoCommit.Enabled);
+    lForm.RepoMenuClick(lForm.miRepoCommit);
+    Assert.Contains(lForm.stsMain.SimpleText, 'Analyze this repository before changing it.');
+    lStatus.IsCached := False;
+    lForm.AddStatusForTest(lStatus);
+    lForm.RepoActionsPopup(nil);
+    Assert.IsTrue(lForm.miRepoCommit.Enabled);
+    lForm.fCommitDialogCancel := aMode = 1;
+    lTimer := TTimer.Create(lForm);
+    lTimer.Interval := 50;
+    lTimer.OnTimer := lForm.DriveCommitDialog;
+    lOldDialogs := UseLatestCommonDialogs;
+    try
+      // Use a VCL error dialog so the test can read and dismiss it in this process.
+      UseLatestCommonDialogs := False;
+      lTimer.Enabled := True;
+      lForm.RepoMenuClick(lForm.miRepoCommit);
+    finally
+      lTimer.Enabled := False;
+      UseLatestCommonDialogs := lOldDialogs;
+    end;
+    Assert.IsTrue(lForm.fCommitDialogSeen, 'Popup must open the selective commit dialog');
+    if aMode = 2 then
+      Assert.Contains(lForm.fCommitDialogError, 'fixture-hook-rejected')
+    else
+      Assert.AreEqual('', lForm.fCommitDialogError);
+    lForm.FinishStartupForTest;
+    Assert.AreEqual(lRepo, lForm.SelectedRootForTest);
+    if aMode <> 0 then
+      Assert.AreEqual(lHead, RunFixtureGit(lGit, lRepo, ['rev-parse', 'HEAD']))
+    else
+    begin
+      Assert.AreNotEqual(lHead, RunFixtureGit(lGit, lRepo, ['rev-parse', 'HEAD']));
+      Assert.AreEqual('a.txt', RunFixtureGit(lGit, lRepo, ['show', '--format=', '--name-only', 'HEAD']));
+      Assert.AreEqual('?? new.txt', RunFixtureGit(lGit, lRepo, ['status', '--porcelain']));
+      lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
+      Assert.Contains(lText, 'Dirty: new.txt');
+    end;
+  finally
+    g.Clear;
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
+end;
+
+procedure TUiFormTests.RepositoryBadgeAndName_Agree(const aMode: Integer);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lItem: TRepoListItem;
+  lBadge: TRepoBadge;
+  lBadges, lExpectedBadges, lExpectedName: string;
+  lAccessible: IAccessible;
+  lName: WideString;
+begin
+  lItem := Default(TRepoListItem);
+  lItem.State := TRepoListItemState.rlisReady;
+  lItem.Status.RepoRoot := 'C:\MaxLogic\RepoPulse';
+  lItem.Status.Branch := 'main';
+  lItem.Status.Upstream := 'origin/main';
+  lItem.Status.HasOrigin := True;
+  lItem.Status.SubmoduleMainRemoteRef := 'origin/main';
+  case aMode of
+    0:
+      begin
+        lExpectedBadges := '[Branch: main][Up to date]';
+        lExpectedName := 'RepoPulse. Clean. Branch: main. In MaxLogic';
+      end;
+    1:
+      begin
+        lItem.Status.IsDirty := True;
+        lExpectedBadges := '[Branch: main][Up to date][Dirty]';
+        lExpectedName := 'RepoPulse. Dirty. Branch: main. In MaxLogic';
+      end;
+    2:
+      begin
+        lItem.Status.Ahead := 2;
+        lItem.Status.SubmoduleNeedsMainFastForward := True;
+        lExpectedBadges := '[Branch: main][Ahead: 2]';
+        lExpectedName := 'RepoPulse. Ahead: 2. Branch: main. In MaxLogic';
+      end;
+    3:
+      begin
+        lItem.Status.Ahead := 2;
+        lItem.Status.Behind := 1;
+        lItem.Status.SubmoduleNeedsMainFastForward := True;
+        lExpectedBadges := '[Branch: main][Diverged: 2 ahead, 1 behind]';
+        lExpectedName := 'RepoPulse. Diverged: 2 ahead, 1 behind. Branch: main. In MaxLogic';
+      end;
+  else
+    begin
+      lItem.Status.Branch := 'feature';
+      lItem.Status.UpstreamIsFallback := True;
+      lExpectedBadges := '[Branch: feature][No upstream]';
+      lExpectedName := 'RepoPulse. No upstream. Branch: feature. In MaxLogic';
+    end;
+  end;
+  lBadges := '';
+  for lBadge in BuildRepoBadges(lItem) do
+    lBadges := lBadges + '[' + lBadge.Caption + ']';
+  Assert.AreEqual(lExpectedBadges, lBadges);
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.AddStatusForTest(lItem.Status);
+  Assert.AreEqual(Integer(S_OK), Integer(AccessibleObjectFromWindow(lForm.RepoTree.Handle,
+    DWORD(OBJID_CLIENT), IID_IAccessible, lAccessible)));
+  Assert.AreEqual(Integer(S_OK), Integer(lAccessible.Get_accName(1, lName)));
+  Assert.IsTrue(string(lName).StartsWith(lExpectedName), string(lName));
+end;
+
 procedure TUiFormTests.StatusFilter_SurvivesRestart;
 var
   lForm: TTestMainForm;
@@ -529,8 +745,10 @@ procedure TUiFormTests.StatusFilter_ExplainsWaitingRows;
 var
   g: TGarbos;
   lForm: TTestMainForm;
+  lStatus: TRepoStatus;
 begin
   GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.FinishStartupForTest;
   for var i := 1 to 10 do
     lForm.AddRepoForTest('C:\RepoPulseFixture\Waiting' + IntToStr(i));
   lForm.cboStatusFilter.ItemIndex := Ord(TRepoFilter.rfAttention);
@@ -542,6 +760,20 @@ begin
   Assert.AreEqual(Cardinal(0), lForm.RepoTree.RootNodeCount);
   Assert.Contains(lForm.stsMain.SimpleText, '10 not analyzed');
   Assert.Contains(lForm.stsMain.SimpleText, 'Select Not analyzed or All, then Analyze Repos');
+  for var i := 1 to 3 do
+  begin
+    lStatus := Default(TRepoStatus);
+    lStatus.RepoRoot := 'C:\RepoPulseFixture\Waiting' + IntToStr(i);
+    lStatus.IsDirty := i = 1;
+    lStatus.HasProblem := lStatus.IsDirty;
+    lForm.AddStatusForTest(lStatus);
+  end;
+  TThread.Sleep(110);
+  lForm.tmrUiTimer(nil);
+  Assert.AreEqual('Needs attention (1)', lForm.cboStatusFilter.Items[0]);
+  Assert.AreEqual('No issues (2)', lForm.cboStatusFilter.Items[10]);
+  Assert.AreEqual('All (10)', lForm.cboStatusFilter.Items[11]);
+  Assert.AreEqual('Not analyzed (7)', lForm.cboStatusFilter.Items[12]);
 end;
 
 procedure TUiFormTests.StatusFilter_InvalidSavedIndexUsesAttention(const aIndex: Integer);
@@ -562,6 +794,24 @@ begin
   finally
     lForm.Free;
   end;
+end;
+
+procedure TUiFormTests.Exclusions_ButtonReflectsSavedPatternsAndApply;
+var
+  g: TGarbos;
+  lSettings: TAppSettings;
+  lForm: TTestMainForm;
+begin
+  GC(lSettings, TAppSettings.Create, g);
+  lSettings.Load;
+  lSettings.RepositoryExclusions := ['*-workspace', '*-archive'];
+  lSettings.Save;
+  GC(lForm, TTestMainForm.Create(nil), g);
+  Assert.AreEqual('&Exclusions (2)...', lForm.btnExclusions.Caption);
+  lForm.ApplyExclusionsForTest([]);
+  Assert.AreEqual('&Exclusions...', lForm.btnExclusions.Caption);
+  lForm.ApplyExclusionsForTest(['one', 'two']);
+  Assert.AreEqual('&Exclusions (2)...', lForm.btnExclusions.Caption);
 end;
 
 procedure TUiFormTests.Filters_ExplainEmptyResultsAndCanBeCleared;
