@@ -55,7 +55,7 @@ resourcestring
   rsBadgeDiverged = 'Diverged: %d ahead, %d behind';
   rsBadgeBehind = 'Behind: %d';
   rsBadgeAhead = 'Ahead: %d';
-  rsBadgeSyncOk = 'Clean';
+  rsBadgeSyncOk = 'Up to date';
   rsBadgeDirty = 'Dirty';
   rsBadgeSubmoduleNoFastForward = 'No fast-forward to %s';
 
@@ -230,7 +230,8 @@ begin
     AddBadge(aBadges, rsBadgeFetchFailed, True);
   if not aStatus.HasOrigin then
     AddBadge(aBadges, rsBadgeNoOrigin, True)
-  else if aStatus.Upstream = '' then
+  else if (aStatus.Upstream = '') or (aStatus.UpstreamIsFallback and
+    not SameText(aStatus.Branch, '(detached)')) then
     AddBadge(aBadges, rsBadgeNoUpstream, True)
   else if aStatus.UnrelatedHistory then
     AddBadge(aBadges, rsBadgeUnrelatedHistory, True)
@@ -246,7 +247,7 @@ begin
     AddBadge(aBadges, rsBadgeSyncOk, False);
 
   // The Diverged badge already says that the upstream cannot be fast-forwarded to.
-  if aStatus.SubmoduleNeedsMainFastForward and (not aStatus.UnrelatedHistory) and
+  if aStatus.NeedsRealign and
     not (lDivergedShown and SameText(aStatus.SubmoduleMainRemoteRef, aStatus.Upstream)) then
     AddBadge(aBadges, Format(rsBadgeSubmoduleNoFastForward, [aStatus.SubmoduleMainRemoteRef]), True);
 end;

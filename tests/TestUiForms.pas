@@ -2325,8 +2325,11 @@ begin
     lStatus.Behind := 0;
     lStatus.Ahead := 2;
     lStatus.HasUnpushed := True;
+    lStatus.SubmoduleMainRemoteRef := 'origin/main';
+    lStatus.SubmoduleNeedsMainFastForward := True;
     lForm.AddStatusForTest(lStatus);
     lForm.RepoActionsPopup(nil);
+    Assert.IsFalse(lForm.miRepoFixSubmoduleMain.Visible);
     Assert.IsFalse(lPull.Enabled, 'An ahead repository has nothing to Pull');
     Assert.IsTrue(lPush.Enabled, 'A fresh ahead repository can Push');
 
@@ -2334,6 +2337,7 @@ begin
     lStatus.Behind := 1;
     lForm.AddStatusForTest(lStatus);
     lForm.RepoActionsPopup(nil);
+    Assert.IsTrue(lForm.miRepoFixSubmoduleMain.Visible);
     Assert.IsFalse(lPull.Enabled, 'A diverged repository cannot fast-forward');
     Assert.IsFalse(lPush.Enabled, 'A diverged repository cannot Push');
 

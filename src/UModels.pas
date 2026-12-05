@@ -70,6 +70,7 @@ type
     ModulesDirReadOnly: Boolean;
     ModulesDirError: string;
     CacheUpdate: TRepoCacheUpdate;
+    function NeedsRealign: Boolean;
   end;
 
   TScanSummary = record
@@ -83,5 +84,12 @@ type
   end;
 
 implementation
+
+function TRepoStatus.NeedsRealign: Boolean;
+begin
+  Result := SubmoduleNeedsMainFastForward and not UnrelatedHistory and
+    not ((Ahead > 0) and (Behind = 0) and not UpstreamIsFallback and
+      SameText(Upstream, SubmoduleMainRemoteRef));
+end;
 
 end.

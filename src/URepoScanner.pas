@@ -477,7 +477,8 @@ begin
   aStatus.FetchError := '';
   aStatus.HasProblem := aStatus.FetchFailed or aStatus.IsDirty or aStatus.IsOutOfDate or
     aStatus.HasUnpushed or (not aStatus.HasOrigin) or (aStatus.HasOrigin and (aStatus.Upstream = '')) or
-    aStatus.SubmoduleNeedsMainFastForward or aStatus.UnrelatedHistory;
+    aStatus.NeedsRealign or aStatus.UnrelatedHistory or
+    (aStatus.UpstreamIsFallback and (lBranch <> rsBranchDetached));
 
   aStatus.GitDirPath := lDiag.GitDirPath;
   aStatus.GitDirWritable := lDiag.GitDirInfo.Writable;

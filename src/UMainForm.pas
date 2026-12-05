@@ -1491,7 +1491,7 @@ begin
     lCanPull := lCanMutate and TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull);
     lCanPush := lCanMutate and TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush);
     miRepoCommit.Visible := lStatus.IsDirty;
-    miRepoFixSubmoduleMain.Visible := lStatus.SubmoduleNeedsMainFastForward;
+    miRepoFixSubmoduleMain.Visible := lStatus.NeedsRealign;
     miRepoLastPullError.Visible := Trim(lStatus.LastPullError) <> '';
     miRepoLastPushError.Visible := Trim(lStatus.LastPushError) <> '';
     miRepoLastScanError.Visible := lStatus.ScanFailed and (Trim(lStatus.ScanError) <> '');
@@ -2320,6 +2320,8 @@ begin
   if aAction = TRepoAction.raFixSubmoduleMain then
   begin
     if not fRepoStatusMap.TryGetValue(aRepoRoot, lStatus) then
+      Exit;
+    if not lStatus.NeedsRealign then
       Exit;
     if lStatus.SubmoduleMainRemoteRef = '' then
     begin

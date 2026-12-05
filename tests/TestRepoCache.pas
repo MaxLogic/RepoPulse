@@ -376,6 +376,8 @@ begin
     lStatus := Default(TRepoStatus);
     lStatus.RepoRoot := cRoot;
     lStatus.Branch := 'feature/cache';
+    lStatus.Upstream := 'origin/main';
+    lStatus.UpstreamIsFallback := True;
     lStatus.Behind := 3;
     lStatus.Ahead := 2;
     lStatus.IsDirty := True;
@@ -403,6 +405,8 @@ begin
     Assert.AreEqual(cObserved, lRestored.LastAnalyzedUtc);
     Assert.IsTrue(lRestored.IsCached);
     Assert.AreEqual('feature/cache', lRestored.Branch);
+    Assert.AreEqual('origin/main', lRestored.Upstream);
+    Assert.IsTrue(lRestored.UpstreamIsFallback);
     Assert.AreEqual(3, lRestored.Behind);
     Assert.AreEqual(2, lRestored.Ahead);
     Assert.IsTrue(lRestored.IsDirty);

@@ -490,6 +490,7 @@ end;
 function TRepoListModel.HasAttentionProblem(const aStatus: TRepoStatus): Boolean;
 begin
   Result := aStatus.HasProblem or aStatus.ScanFailed or aStatus.UnrelatedHistory or
+    (aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, cDetachedBranch)) or
     (Trim(aStatus.LastPullError) <> '') or (Trim(aStatus.LastPushError) <> '');
 end;
 

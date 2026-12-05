@@ -737,6 +737,7 @@ begin
     Assert.IsTrue(lStatus.SubmoduleNeedsMainFastForward,
       'A regular branch ahead of origin/main must expose no-fast-forward attention state');
     Assert.AreEqual('origin/main', lStatus.SubmoduleMainRemoteRef);
+    Assert.IsFalse(lStatus.NeedsRealign, 'Ahead-only commits must remain available to push');
   finally
     g.Clear;
     if DirectoryExists(lTempRoot) then
