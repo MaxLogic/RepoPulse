@@ -8,7 +8,7 @@ uses
   Winapi.ActiveX, Winapi.Messages, Winapi.OleAcc, Winapi.Windows,
   Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.Menus,
   Vcl.StdCtrls, Vcl.VirtualImageList,
-  VirtualTrees.Types,
+  AdvTypes, VirtualTrees.Types,
   DUnitX.TestFramework, maxLogic.ioutils,
   UAppSettings, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoBadges, URepoCache,
   URepoListModel, URepoScanner, URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp, UTextDetailsDialog,
@@ -30,11 +30,15 @@ type
     fCommitDialogCancel: Boolean;
     fCommitDialogTicks: Integer;
     fCommitDialogError: string;
+    fCommitDialogBlocksAnalysis: Boolean;
+    fListEnabledDuringCommit: Boolean;
     fBulkSummaryCount: Integer;
     fImmediateErrorCount: Integer;
     fLastDialogCaption: string;
     fLastDialogText: string;
     procedure DriveCommitDialog(Sender: TObject);
+    procedure StartBulkForTest;
+    procedure EndBulkForTest;
     procedure AddRepoForTest(const aRepoRoot: string);
     procedure FlushRepoViewForTest;
     procedure ApplyExclusionsForTest(const aPatterns: TArray<string>);
@@ -163,6 +167,7 @@ type
     [TestCase('Confirm', '0')]
     [TestCase('Cancel', '1')]
     [TestCase('Hook rejects', '2')]
+    [TestCase('Re-analysis cannot start', '3')]
     procedure RepositoryPopup_OpensSelectiveCommit(const aMode: Integer);
     [Test]
     procedure RepositoryPopup_UsesUniqueExplicitAccelerators;
@@ -327,6 +332,8 @@ type
     [TestCase('96 DPI', '2,2')]
     [TestCase('150 percent', '3,2')]
     procedure Toolbar_KeepsEveryControlVisibleAtNarrowWidths(const aScaleM, aScaleD: Integer);
+    [Test]
+    procedure ToolbarIcons_FollowButtonTextColour;
   end;
 
 implementation
@@ -557,6 +564,29 @@ begin
   end;
 end;
 
+procedure TTestMainForm.StartBulkForTest;
+var
+  lEvent: TUiEvent;
+begin
+  // A bulk job that starts while the dialog is open keeps the re-analysis from starting.
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekProgressStart;
+  lEvent.ProgressMode := TProgressMode.pmDeterminate;
+  lEvent.ProgressMax := 1;
+  lEvent.Text := 'Pulling 0 of 1 repositories';
+  HandleUiEvent(lEvent);
+end;
+
+procedure TTestMainForm.EndBulkForTest;
+var
+  lEvent: TUiEvent;
+begin
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekProgressEnd;
+  lEvent.Text := 'Pull finished for 1 repositories.';
+  HandleUiEvent(lEvent);
+end;
+
 procedure TTestMainForm.DriveCommitDialog(Sender: TObject);
 var
   lDialog: TfrmCommitDialog;
@@ -575,6 +605,9 @@ begin
         Continue;
       lDialog := TfrmCommitDialog(lForm);
       fCommitDialogSeen := True;
+      fListEnabledDuringCommit := RepoTree.Enabled;
+      if fCommitDialogBlocksAnalysis then
+        StartBulkForTest;
       if fCommitDialogCancel then
       begin
         lKey := VK_ESCAPE;
@@ -616,6 +649,7 @@ var
   lAccessible: IAccessible;
   lName: WideString;
 begin
+  lForm := nil;
   lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseCommitMenu-' + TPath.GetRandomFileName);
   lRepo := TPath.Combine(lRoot, 'repo');
   ForceDirectories(lRepo);
@@ -640,6 +674,8 @@ begin
     end;
     GC(lForm, TTestMainForm.Create(nil), g);
     lForm.FinishStartupForTest;
+    // The list takes focus only on a visible form; the commit dialog is shown anyway.
+    lForm.ShowOffscreenForTest;
     lStatus := Default(TRepoStatus);
     lStatus.RepoRoot := lRepo;
     lStatus.Branch := 'main';
@@ -657,6 +693,8 @@ begin
     lForm.RepoActionsPopup(nil);
     Assert.IsTrue(lForm.miRepoCommit.Enabled);
     lForm.fCommitDialogCancel := aMode = 1;
+    lForm.fCommitDialogBlocksAnalysis := aMode = 3;
+    lForm.ActiveControl := lForm.RepoTree;
     lTimer := TTimer.Create(lForm);
     lTimer.Interval := 50;
     lTimer.OnTimer := lForm.DriveCommitDialog;
@@ -671,6 +709,9 @@ begin
       UseLatestCommonDialogs := lOldDialogs;
     end;
     Assert.IsTrue(lForm.fCommitDialogSeen, 'Popup must open the selective commit dialog');
+    Assert.IsTrue(lForm.fListEnabledDuringCommit,
+      'The list stays enabled so focus does not move to the window around the dialog');
+    Assert.IsTrue(lForm.ActiveControl = lForm.RepoTree, 'Focus is back on the list after the dialog');
     if aMode = 2 then
       Assert.Contains(lForm.fCommitDialogError, 'fixture-hook-rejected')
     else
@@ -679,7 +720,12 @@ begin
       DWORD(OBJID_CLIENT), IID_IAccessible, lAccessible)));
     Assert.AreEqual(Integer(S_OK), Integer(lAccessible.Get_accName(1, lName)));
     lText := lName;
-    if aMode = 0 then
+    if aMode = 3 then
+    begin
+      Assert.Contains(lText, 'Analysis failed');
+      Assert.IsFalse(lText.Contains('Committed, analyzing'), lText);
+      lForm.EndBulkForTest;
+    end else if aMode = 0 then
     begin
       Assert.Contains(lText, 'Committed, analyzing. Branch: main');
       Assert.IsFalse(lText.Contains('Dirty'), lText);
@@ -695,7 +741,7 @@ begin
     end;
     lForm.FinishStartupForTest;
     Assert.AreEqual(lRepo, lForm.SelectedRootForTest);
-    if aMode <> 0 then
+    if aMode in [1, 2] then
       Assert.AreEqual(lHead, RunFixtureGit(lGit, lRepo, ['rev-parse', 'HEAD']))
     else
     begin
@@ -703,10 +749,15 @@ begin
       Assert.AreEqual('a.txt', RunFixtureGit(lGit, lRepo, ['show', '--format=', '--name-only', 'HEAD']));
       Assert.AreEqual('?? new.txt', RunFixtureGit(lGit, lRepo, ['status', '--porcelain']));
       lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
-      Assert.Contains(lText, 'Dirty: new.txt');
+      if aMode = 0 then
+        Assert.Contains(lText, 'Dirty: new.txt')
+      else
+        Assert.Contains(lText, 'Analysis failed', 'No re-analysis ran, so the row keeps asking for one');
       Assert.IsFalse(lText.Contains('Committed, analyzing'), lText);
     end;
   finally
+    if lForm <> nil then
+      lForm.HideAfterTest;
     g.Clear;
     TTestMainForm.CachePathForTest := '';
     TDirectory.Delete(lRoot, True);
@@ -901,26 +952,51 @@ begin
   lStatus.Branch := 'main';
   lStatus.Upstream := 'origin/main';
   lStatus.HasOrigin := True;
-  lStatus.IsDirty := True;
-  lStatus.CommittedAnalyzing := True;
-  lStatus.SubmoduleNeedsMainFastForward := True;
-  lStatus.SubmoduleMainRemoteRef := 'origin/main';
   lItem := Default(TRepoListItem);
   lItem.State := TRepoListItemState.rlisReady;
+
+  // Each negative check uses a row that would allow the action without the marker.
   lStatus.Behind := 1;
   lItem.Status := lStatus;
+  Assert.IsTrue(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull), 'Behind and clean allows Pull');
+  lForm.AddStatusForTest(lStatus);
+  lForm.RepoActionsPopup(nil);
+  Assert.IsTrue(lForm.miRepoPull.Enabled, 'Pull is offered without the marker');
+  lStatus.CommittedAnalyzing := True;
+  lItem.Status := lStatus;
   Assert.IsFalse(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull));
+  lForm.AddStatusForTest(lStatus);
+  lForm.RepoActionsPopup(nil);
+  Assert.IsFalse(lForm.miRepoPull.Enabled, 'The marker alone withholds Pull');
+
+  lStatus.CommittedAnalyzing := False;
   lStatus.Behind := 0;
   lStatus.Ahead := 1;
   lItem.Status := lStatus;
+  Assert.IsTrue(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush), 'Ahead allows Push');
+  lForm.AddStatusForTest(lStatus);
+  lForm.RepoActionsPopup(nil);
+  Assert.IsTrue(lForm.miRepoPush.Enabled, 'Push is offered without the marker');
+  lStatus.CommittedAnalyzing := True;
+  lItem.Status := lStatus;
   Assert.IsFalse(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush));
-  lStatus.Behind := 1;
+  lForm.AddStatusForTest(lStatus);
+  lForm.RepoActionsPopup(nil);
+  Assert.IsFalse(lForm.miRepoPush.Enabled, 'The marker alone withholds Push');
+
+  lStatus.Ahead := 0;
+  lStatus.IsDirty := True;
+  lStatus.SubmoduleNeedsMainFastForward := True;
+  lStatus.SubmoduleMainRemoteRef := 'origin/main';
+  lStatus.CommittedAnalyzing := False;
+  lForm.AddStatusForTest(lStatus);
+  lForm.RepoActionsPopup(nil);
+  Assert.IsTrue(lForm.miRepoCommit.Visible, 'Commit is offered for local changes without the marker');
+  lStatus.CommittedAnalyzing := True;
   lForm.AddStatusForTest(lStatus);
   lForm.RepoActionsPopup(nil);
   Assert.IsFalse(lForm.miRepoCommit.Visible);
   Assert.IsFalse(lForm.miRepoFixSubmoduleMain.Visible);
-  Assert.IsFalse(lForm.miRepoPull.Enabled);
-  Assert.IsFalse(lForm.miRepoPush.Enabled);
   lEvent := Default(TUiEvent);
   lEvent.Kind := TUiEventKind.uekActionResult;
   lEvent.ActionTag := Ord(TRepoAction.raRescan);
@@ -4621,6 +4697,25 @@ begin
       lOrder.Add(TWinControl(lItem).Name);
   Assert.AreEqual('cboTargetName,btnFilterHelp,btnExclusions,cboStatusFilter,btnStatusFilterHelp,' +
     'btnScan,btnAnalyzeRepos,btnPullVisible,btnPushVisible,btnSettings', lOrder.CommaText);
+end;
+
+procedure TUiFormTests.ToolbarIcons_FollowButtonTextColour;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lItem: TAdvSVGImageCollectionItem;
+  i: Integer;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  Assert.AreEqual(4, lForm.ButtonSvgCollection.Images.Count);
+  for i := 0 to lForm.ButtonSvgCollection.Images.Count - 1 do
+  begin
+    lItem := lForm.ButtonSvgCollection.Images[i];
+    if SameText(lItem.Name, 'scan') or SameText(lItem.Name, 'settings') or IsHighContrastActive then
+      Assert.AreEqual(Integer(ColorToRGB(clBtnText)), Integer(lItem.CustomStrokeColor), lItem.Name)
+    else
+      Assert.AreEqual(-1, Integer(lItem.CustomStrokeColor), lItem.Name + ' keeps its own colour');
+  end;
 end;
 
 initialization

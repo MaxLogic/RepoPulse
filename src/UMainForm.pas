@@ -4,7 +4,7 @@ interface
 
 uses
   System.Classes, System.DateUtils, System.Diagnostics, System.Generics.Collections, System.ImageList, System.IOUtils,
-  System.Skia, System.SyncObjs, System.SysUtils, System.Types,
+  System.Skia, System.SyncObjs, System.SysUtils, System.Types, System.UITypes,
   Winapi.Messages, Winapi.ShellAPI, Winapi.Windows,
   Vcl.BaseImageCollection, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs,
   Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.ImgList, Vcl.Menus, Vcl.Skia, Vcl.StdCtrls,
@@ -162,6 +162,7 @@ type
   protected
     procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
     procedure ArrangeToolbar;
+    procedure ApplyButtonIconColors;
     procedure InvalidateRepositoryColors; virtual;
     procedure ApplyRepositoryExclusions(const aPatterns: TArray<string>);
     function RepositoryCachePath: string; virtual;
@@ -593,6 +594,7 @@ begin
   UpdateBulkActionButtons;
   UpdateStatusFilterItems;
   InstallRepositoryAccessibility(RepoTree);
+  ApplyButtonIconColors;
   ArrangeToolbar;
   StartCacheLoad;
 end;
@@ -739,13 +741,37 @@ end;
 procedure TfrmMain.CMSysColorChange(var aMessage: TMessage);
 begin
   inherited;
+  ApplyButtonIconColors;
   InvalidateRepositoryColors;
 end;
 
 procedure TfrmMain.CMWinIniChange(var aMessage: TMessage);
 begin
   inherited;
+  ApplyButtonIconColors;
   InvalidateRepositoryColors;
+end;
+
+procedure TfrmMain.ApplyButtonIconColors;
+var
+  lHighContrast: Boolean;
+  lItem: TAdvSVGImageCollectionItem;
+  lTextColor: TColor;
+  i: Integer;
+begin
+  // Neutral icons draw in the button text colour, so a contrast theme keeps them readable.
+  // Pull and Push keep their colours unless a contrast theme is active.
+  lTextColor := ColorToRGB(clBtnText);
+  lHighContrast := IsHighContrastActive;
+  for i := 0 to ButtonSvgCollection.Images.Count - 1 do
+  begin
+    lItem := ButtonSvgCollection.Images[i];
+    if SameText(lItem.Name, 'scan') or SameText(lItem.Name, 'settings') or lHighContrast then
+      lItem.CustomStrokeColor := lTextColor
+    else
+      lItem.CustomStrokeColor := -1;
+  end;
+  ButtonImages.UpdateImageList;
 end;
 
 procedure TfrmMain.InvalidateRepositoryColors;
@@ -2718,11 +2744,11 @@ begin
   if aAction = TRepoAction.raCommit then
   begin
     lError := '';
+    // The modal dialog already blocks the list; the flag only keeps jobs from starting.
+    // Disabling the focused list would move focus to the window and make the screen
+    // reader speak the window title around the dialog.
     fCommitDialogOpen := True;
     UpdateBulkActionButtons;
-    // VCL restores the owner before ShowModal returns. Keep the list out of that
-    // implicit focus restoration until the row has the result of the commit.
-    RepoTree.Enabled := False;
     try
       lCommitted := TfrmCommitDialog.Execute(Self, fGit, aRepoRoot, lError);
       if lCommitted then
@@ -2733,11 +2759,9 @@ begin
       end;
     finally
       fCommitDialogOpen := False;
-      RepoTree.Enabled := True;
       UpdateBulkActionButtons;
       SelectRepoRoot(aRepoRoot);
-      if RepoTree.CanFocus then
-        RepoTree.SetFocus;
+      FocusIfPossible(RepoTree);
     end;
     if lCommitted then
     begin
