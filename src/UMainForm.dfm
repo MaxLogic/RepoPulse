@@ -23,12 +23,18 @@ object frmMain: TfrmMain
     Height = 68
     Align = alTop
     BevelOuter = bvNone
-    Color = clWhitesmoke
+    Color = clBtnFace
     Padding.Left = 16
     Padding.Top = 8
     Padding.Right = 16
     Padding.Bottom = 8
     ParentBackground = False
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clBtnText
+    Font.Height = -13
+    Font.Name = 'Segoe UI'
+    Font.Style = []
+    ParentFont = False
     TabOrder = 0
     object pnlToolbarContent: TPanel
       Left = 16
@@ -37,7 +43,7 @@ object frmMain: TfrmMain
       Height = 52
       Align = alClient
       BevelOuter = bvNone
-      Color = clWhitesmoke
+      Color = clBtnFace
       ParentBackground = False
       TabOrder = 0
       object pnlFilterField: TPanel
@@ -49,7 +55,7 @@ object frmMain: TfrmMain
         Margins.Right = 12
         Align = alLeft
         BevelOuter = bvNone
-        Color = clWhitesmoke
+        Color = clBtnFace
         ParentBackground = False
         TabOrder = 0
         object cboTargetName: TComboBox
@@ -58,6 +64,12 @@ object frmMain: TfrmMain
           Width = 208
           Height = 25
           Style = csDropDown
+          Font.Charset = DEFAULT_CHARSET
+          Font.Color = clWindowText
+          Font.Height = -13
+          Font.Name = 'Segoe UI'
+          Font.Style = []
+          ParentFont = False
           TabOrder = 0
           TextHint = 'Filter by Name'
           OnChange = cboTargetNameChange
@@ -102,7 +114,7 @@ object frmMain: TfrmMain
         Margins.Right = 12
         Align = alLeft
         BevelOuter = bvNone
-        Color = clWhitesmoke
+        Color = clBtnFace
         ParentBackground = False
         TabOrder = 1
         object cboStatusFilter: TComboBox
@@ -111,6 +123,12 @@ object frmMain: TfrmMain
           Width = 176
           Height = 25
           Style = csDropDownList
+          Font.Charset = DEFAULT_CHARSET
+          Font.Color = clWindowText
+          Font.Height = -13
+          Font.Name = 'Segoe UI'
+          Font.Style = []
+          ParentFont = False
           TabOrder = 0
           OnChange = cboStatusFilterChange
         end
@@ -143,7 +161,7 @@ object frmMain: TfrmMain
         Height = 52
         Align = alRight
         BevelOuter = bvNone
-        Color = clWhitesmoke
+        Color = clBtnFace
         ParentBackground = False
         TabOrder = 2
         object btnSettings: TBitBtn
@@ -245,12 +263,18 @@ object frmMain: TfrmMain
     Height = 168
     Align = alTop
     BevelOuter = bvNone
-    Color = 15986679
+    Color = clBtnFace
     Padding.Left = 16
     Padding.Top = 16
     Padding.Right = 16
     Padding.Bottom = 16
     ParentBackground = False
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clBtnText
+    Font.Height = -13
+    Font.Name = 'Segoe UI'
+    Font.Style = []
+    ParentFont = False
     TabOrder = 7
     Visible = False
     object ScanAnimation: TSkAnimatedImage
@@ -2123,7 +2147,7 @@ object frmMain: TfrmMain
       AutoSize = False
       Caption = 'Scanning repositories...'
       Font.Charset = DEFAULT_CHARSET
-      Font.Color = clWindowText
+      Font.Color = clBtnText
       Font.Height = -16
       Font.Name = 'Segoe UI'
       Font.Style = [fsBold]
@@ -2167,12 +2191,18 @@ object frmMain: TfrmMain
     Margins.Bottom = 0
     Align = alBottom
     BevelOuter = bvNone
-    Color = clWhitesmoke
+    Color = clBtnFace
     Padding.Left = 0
     Padding.Top = 4
     Padding.Right = 8
     Padding.Bottom = 0
     ParentBackground = False
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clBtnText
+    Font.Height = -13
+    Font.Name = 'Segoe UI'
+    Font.Style = []
+    ParentFont = False
     TabOrder = 4
     OnDblClick = pnlStatusDblClick
     object btnShowLog: TBitBtn

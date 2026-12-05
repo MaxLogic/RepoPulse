@@ -6,7 +6,7 @@ object frmTextDetailsDialog: TfrmTextDetailsDialog
   Caption = 'Details'
   ClientHeight = 456
   ClientWidth = 720
-  Color = clBtnFace
+  Color = clWindow
   Constraints.MinHeight = 320
   Constraints.MinWidth = 520
   Font.Charset = DEFAULT_CHARSET
@@ -27,6 +27,7 @@ object frmTextDetailsDialog: TfrmTextDetailsDialog
     Height = 400
     Align = alClient
     BevelOuter = bvNone
+    ParentColor = True
     Padding.Left = 16
     Padding.Top = 16
     Padding.Right = 16
@@ -53,6 +54,7 @@ object frmTextDetailsDialog: TfrmTextDetailsDialog
     Height = 56
     Align = alBottom
     BevelOuter = bvNone
+    ParentColor = True
     Padding.Left = 16
     Padding.Top = 10
     Padding.Right = 16

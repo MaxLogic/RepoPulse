@@ -5,6 +5,7 @@ unit URepoBadges;
 interface
 
 uses
+  Vcl.Graphics,
   URepoListModel;
 
 type
@@ -13,14 +14,33 @@ type
     Alert: Boolean;
   end;
 
+  TBadgeColors = record
+    Background: TColor;
+    Text: TColor;
+    Border: TColor;
+  end;
+
 function BuildRepoBadges(const aItem: TRepoListItem): TArray<TRepoBadge>;
+function BadgeColors(const aHighContrast, aAlert, aSelected: Boolean): TBadgeColors;
+function BadgePaintText(const aBadge: TRepoBadge; const aHighContrast: Boolean): string;
+function ContrastRatio(const aFirst, aSecond: TColor): Double;
+function IsHighContrastActive: Boolean;
 
 implementation
 
 uses
-  System.Classes, System.Generics.Collections, System.StrUtils, System.SysUtils,
+  System.Classes, System.Generics.Collections, System.Math, System.StrUtils, System.SysUtils,
+  Winapi.Windows,
   AutoFree,
   UModels;
+
+const
+  cBadgeText = TColor($001A1A1A);
+  cAlertFill = TColor($00B8DCFF);
+  cAlertBorder = TColor($00145A9A);
+  cNeutralFill = TColor($00F1F1F1);
+  cNeutralBorder = TColor($00A0A0A0);
+  cAlertMarker = '! ';
 
 resourcestring
   rsBadgeWaiting = 'Not analyzed';
@@ -107,6 +127,88 @@ begin
   Result := rsBadgeDirty + ': ' + StringReplace(lOut.CommaText, ',', ', ', [rfReplaceAll]);
   if lExtra > 0 then
     Result := Result + ' +' + IntToStr(lExtra);
+end;
+
+function LinearChannel(const aValue: Byte): Double;
+var
+  lValue: Double;
+begin
+  lValue := aValue / 255;
+  if lValue <= 0.03928 then
+    Result := lValue / 12.92
+  else
+    Result := Power((lValue + 0.055) / 1.055, 2.4);
+end;
+
+function RelativeLuminance(const aColor: TColor): Double;
+var
+  lRgb: Cardinal;
+begin
+  lRgb := ColorToRGB(aColor);
+  Result := 0.2126 * LinearChannel(GetRValue(lRgb)) + 0.7152 * LinearChannel(GetGValue(lRgb)) +
+    0.0722 * LinearChannel(GetBValue(lRgb));
+end;
+
+function ContrastRatio(const aFirst, aSecond: TColor): Double;
+var
+  lFirst, lSecond: Double;
+begin
+  lFirst := RelativeLuminance(aFirst);
+  lSecond := RelativeLuminance(aSecond);
+  Result := (Max(lFirst, lSecond) + 0.05) / (Min(lFirst, lSecond) + 0.05);
+end;
+
+function IsHighContrastActive: Boolean;
+var
+  lInfo: THighContrast;
+begin
+  lInfo := Default(THighContrast);
+  lInfo.cbSize := SizeOf(lInfo);
+  Result := SystemParametersInfo(SPI_GETHIGHCONTRAST, SizeOf(lInfo), @lInfo, 0) and
+    ((lInfo.dwFlags and HCF_HIGHCONTRASTON) <> 0);
+end;
+
+function BadgeColors(const aHighContrast, aAlert, aSelected: Boolean): TBadgeColors;
+begin
+  if aHighContrast then
+  begin
+    // Contrast themes: system pairs only; the border and a text marker identify an alert.
+    if aSelected then
+    begin
+      Result.Background := clHighlight;
+      Result.Text := clHighlightText;
+    end else
+    begin
+      Result.Background := clWindow;
+      Result.Text := clWindowText;
+    end;
+    if aAlert then
+      Result.Border := Result.Text
+    else
+      Result.Border := Result.Background;
+    Exit;
+  end;
+  // Ordinary themes: fixed text on fixed fills, so neither side depends on the theme.
+  Result.Text := cBadgeText;
+  if aAlert then
+  begin
+    Result.Background := cAlertFill;
+    Result.Border := cAlertBorder;
+  end else
+  begin
+    Result.Background := cNeutralFill;
+    Result.Border := cNeutralBorder;
+  end;
+  if aSelected then
+    Result.Border := clHighlightText;
+end;
+
+function BadgePaintText(const aBadge: TRepoBadge; const aHighContrast: Boolean): string;
+begin
+  if aHighContrast and aBadge.Alert then
+    Result := cAlertMarker + aBadge.Caption
+  else
+    Result := aBadge.Caption;
 end;
 
 procedure AddBadge(const aBadges: TList<TRepoBadge>; const aCaption: string; const aAlert: Boolean);

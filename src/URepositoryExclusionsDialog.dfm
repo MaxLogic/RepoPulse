@@ -27,6 +27,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     Height = 220
     Align = alTop
     BevelOuter = bvNone
+    ParentColor = True
     TabOrder = 0
     object memPatterns: TMemo
       AlignWithMargins = True
@@ -73,6 +74,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     Height = 230
     Align = alClient
     BevelOuter = bvNone
+    ParentColor = True
     TabOrder = 1
     object lstPreview: TListBox
       AlignWithMargins = True
@@ -106,6 +108,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     Height = 38
     Align = alBottom
     BevelOuter = bvNone
+    ParentColor = True
     TabOrder = 2
     object btnCancel: TBitBtn
       AlignWithMargins = True

@@ -6,7 +6,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
   Caption = 'Status Filter Help'
   ClientHeight = 436
   ClientWidth = 640
-  Color = clBtnFace
+  Color = clWindow
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -13
@@ -25,6 +25,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
     Height = 380
     Align = alClient
     BevelOuter = bvNone
+    ParentColor = True
     Padding.Left = 16
     Padding.Top = 16
     Padding.Right = 16
@@ -76,6 +77,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
     Height = 56
     Align = alBottom
     BevelOuter = bvNone
+    ParentColor = True
     Padding.Left = 16
     Padding.Top = 10
     Padding.Right = 16

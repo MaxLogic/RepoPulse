@@ -25,6 +25,7 @@ object frmScanPathsDialog: TfrmScanPathsDialog
     Height = 226
     Align = alTop
     BevelOuter = bvNone
+    ParentColor = True
     ParentBackground = False
     TabOrder = 0
     object memPaths: TMemo
@@ -61,6 +62,7 @@ object frmScanPathsDialog: TfrmScanPathsDialog
     Height = 240
     Align = alClient
     BevelOuter = bvNone
+    ParentColor = True
     ParentBackground = False
     TabOrder = 1
     object memIgnorePaths: TMemo
@@ -97,6 +99,7 @@ object frmScanPathsDialog: TfrmScanPathsDialog
     Height = 34
     Align = alBottom
     BevelOuter = bvNone
+    ParentColor = True
     ParentBackground = False
     TabOrder = 2
     DesignSize = (

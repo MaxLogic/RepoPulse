@@ -5,7 +5,7 @@ interface
 uses
   System.Classes, System.DateUtils, System.Diagnostics, System.Generics.Collections, System.ImageList, System.IOUtils,
   System.Skia, System.SyncObjs, System.SysUtils, System.Types,
-  Winapi.ShellAPI, Winapi.Windows,
+  Winapi.Messages, Winapi.ShellAPI, Winapi.Windows,
   Vcl.BaseImageCollection, Vcl.Buttons, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs,
   Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.ImgList, Vcl.Menus, Vcl.Skia, Vcl.StdCtrls,
   Vcl.VirtualImageList,
@@ -201,6 +201,8 @@ type
     fHotRepoNode: PVirtualNode;
     fHotRepoButton: Integer;
     fRedirectMouseWheel: TAppMessagehandlerRedirectMouseWheel;
+    procedure CMSysColorChange(var aMessage: TMessage); message CM_SYSCOLORCHANGE;
+    procedure CMWinIniChange(var aMessage: TMessage); message CM_WININICHANGE;
     procedure LoadSettingsToUi;
     procedure FolderSelectionChanged(aSender: TObject);
     procedure FolderDiscoverHere(aSender: TObject; const aPath: string);
@@ -609,6 +611,20 @@ begin
   fSettings.Free;
   fActionLock.Free;
   fActionThreads.Free;
+end;
+
+procedure TfrmMain.CMSysColorChange(var aMessage: TMessage);
+begin
+  inherited;
+  // The repository rows are custom painted; repaint them with the new system colours.
+  RepoTree.Invalidate;
+end;
+
+procedure TfrmMain.CMWinIniChange(var aMessage: TMessage);
+begin
+  inherited;
+  // Switching a contrast theme on or off is announced as a settings change.
+  RepoTree.Invalidate;
 end;
 
 procedure TfrmMain.LoadSettingsToUi;
@@ -1919,31 +1935,47 @@ var
   lTextRect: TRect;
   lBadgeRect: TRect;
   lBadge: TRepoBadge;
+  lSelected, lHighContrast: Boolean;
   lBadgeX: Integer;
   lBadgeRight: Integer;
   lTextColor: TColor;
   lSavedDc: Integer;
 
-  procedure DrawBadge(const aCaption: string; const aAlert: Boolean);
+  procedure DrawBadge(const aBadge: TRepoBadge);
   var
     lWidth: Integer;
+    lCaption: string;
+    lColors: TBadgeColors;
   begin
-    lWidth := aTargetCanvas.TextWidth(aCaption) + 16;
+    lCaption := BadgePaintText(aBadge, lHighContrast);
+    lWidth := aTargetCanvas.TextWidth(lCaption) + 16;
     if lBadgeX + lWidth > lBadgeRight then
       Exit;
     lBadgeRect := Rect(lBadgeX, aCellRect.Top + 34, lBadgeX + lWidth, aCellRect.Top + 56);
-    if aAlert then
-      aTargetCanvas.Brush.Color := $00E7E7FF
-    else
-      aTargetCanvas.Brush.Color := $00F1F1F1;
-    aTargetCanvas.Pen.Color := $00D0D0D0;
+    lColors := BadgeColors(lHighContrast, aBadge.Alert, lSelected);
+    aTargetCanvas.Brush.Color := lColors.Background;
+    aTargetCanvas.Pen.Color := lColors.Border;
     aTargetCanvas.RoundRect(lBadgeRect.Left, lBadgeRect.Top, lBadgeRect.Right,
       lBadgeRect.Bottom, 8, 8);
     aTargetCanvas.Brush.Style := bsClear;
-    aTargetCanvas.Font.Color := clWindowText;
-    aTargetCanvas.TextOut(lBadgeRect.Left + 8, lBadgeRect.Top + 3, aCaption);
+    aTargetCanvas.Font.Color := lColors.Text;
+    aTargetCanvas.TextOut(lBadgeRect.Left + 8, lBadgeRect.Top + 3, lCaption);
     aTargetCanvas.Brush.Style := bsSolid;
     Inc(lBadgeX, lWidth + 6);
+  end;
+
+  procedure SetActionColors(const aHot: Boolean);
+  begin
+    if aHot then
+    begin
+      aTargetCanvas.Brush.Color := clBtnFace;
+      aTargetCanvas.Pen.Color := clHighlight;
+      aTargetCanvas.Font.Color := clBtnText;
+    end else begin
+      aTargetCanvas.Brush.Color := clWindow;
+      aTargetCanvas.Pen.Color := clBtnShadow;
+      aTargetCanvas.Font.Color := clWindowText;
+    end;
   end;
 
   procedure DrawAction(const aRect: TRect; const aImageIndex, aButtonIndex: Integer);
@@ -1954,14 +1986,7 @@ var
     if IsRectEmpty(aRect) then
       Exit;
     lHot := (fHotRepoNode = aNode) and (fHotRepoButton = aButtonIndex);
-    if lHot then
-    begin
-      aTargetCanvas.Brush.Color := clBtnFace;
-      aTargetCanvas.Pen.Color := clHighlight;
-    end else begin
-      aTargetCanvas.Brush.Color := clWindow;
-      aTargetCanvas.Pen.Color := $00D0D0D0;
-    end;
+    SetActionColors(lHot);
     aTargetCanvas.RoundRect(aRect.Left, aRect.Top, aRect.Right, aRect.Bottom, 6, 6);
     lImageRect := aRect;
     InflateRect(lImageRect, -5, -5);
@@ -1973,10 +1998,19 @@ begin
   lSavedDc := SaveDC(aTargetCanvas.Handle);
   try
     GetRepoActionRects(lItem, aCellRect, lPullRect, lPushRect, lMoreRect);
-    if TVirtualNodeState.vsSelected in aNode.States then
-      lTextColor := clHighlightText
-    else
+    // Paint the row background here, so text never depends on how the theme draws a selection.
+    lSelected := TVirtualNodeState.vsSelected in aNode.States;
+    lHighContrast := IsHighContrastActive;
+    if lSelected then
+    begin
+      aTargetCanvas.Brush.Color := clHighlight;
+      lTextColor := clHighlightText;
+    end else begin
+      aTargetCanvas.Brush.Color := clWindow;
       lTextColor := clWindowText;
+    end;
+    aTargetCanvas.Brush.Style := bsSolid;
+    aTargetCanvas.FillRect(aCellRect);
 
     lTextRect := Rect(aCellRect.Left + 16, aCellRect.Top + 6, lMoreRect.Left - 8,
       aCellRect.Top + 30);
@@ -2002,26 +2036,18 @@ begin
     lBadgeX := aCellRect.Left + 16;
     lBadgeRight := lTextRect.Right;
     for lBadge in BuildRepoBadges(lItem) do
-      DrawBadge(lBadge.Caption, lBadge.Alert);
+      DrawBadge(lBadge);
 
     DrawAction(lPullRect, 1, 1);
     DrawAction(lPushRect, 2, 2);
-    if (fHotRepoNode = aNode) and (fHotRepoButton = 3) then
-    begin
-      aTargetCanvas.Brush.Color := clBtnFace;
-      aTargetCanvas.Pen.Color := clHighlight;
-    end else begin
-      aTargetCanvas.Brush.Color := clWindow;
-      aTargetCanvas.Pen.Color := $00D0D0D0;
-    end;
+    aTargetCanvas.Font.Assign(Font);
+    aTargetCanvas.Font.Style := [fsBold];
+    SetActionColors((fHotRepoNode = aNode) and (fHotRepoButton = 3));
     aTargetCanvas.RoundRect(lMoreRect.Left, lMoreRect.Top, lMoreRect.Right,
       lMoreRect.Bottom, 6, 6);
     aTargetCanvas.Brush.Style := bsClear;
-    aTargetCanvas.Font.Assign(Font);
-    aTargetCanvas.Font.Style := [fsBold];
-    aTargetCanvas.Font.Color := clWindowText;
     aTargetCanvas.TextOut(lMoreRect.Left + 9, lMoreRect.Top + 4, '...');
-    aTargetCanvas.Pen.Color := $00ECECEC;
+    aTargetCanvas.Pen.Color := clBtnFace;
     aTargetCanvas.MoveTo(aCellRect.Left + 16, aCellRect.Bottom - 3);
     aTargetCanvas.LineTo(aCellRect.Right - 12, aCellRect.Bottom - 3);
   finally

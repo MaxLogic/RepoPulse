@@ -6,14 +6,17 @@ uses
   System.Classes, System.DateUtils, System.Diagnostics, System.IOUtils, System.SyncObjs, System.SysUtils, System.Types,
   System.UITypes,
   Winapi.ActiveX, Winapi.OleAcc, Winapi.Windows,
-  Vcl.Buttons, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Forms, Vcl.Menus, Vcl.StdCtrls,
-  Vcl.VirtualImageList,
+  Vcl.Buttons, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.Menus,
+  Vcl.StdCtrls, Vcl.VirtualImageList,
   VirtualTrees.Types,
   DUnitX.TestFramework,
-  UAppSettings, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoCache, URepoListModel, UScanPathsDialog, UTortoiseGit, UUiEventQueue;
+  UAppSettings, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoBadges, URepoCache,
+  URepoListModel, URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp, UTextDetailsDialog,
+  UTortoiseGit, UUiEventQueue;
 
 type
   TFolderTreeAccess = class(TFolderTreeFrame);
+  TControlAccess = class(TControl);
 
   TTestMainForm = class(TfrmMain)
   protected
@@ -56,6 +59,8 @@ type
     fSettingsBytes: TBytes;
     fSettingsExisted: Boolean;
     function ReadClipboardText: string;
+    procedure CheckColourPairs(const aControl: TControl; const aBackground: TColor;
+      const aProblems: TStrings; var aChecked: Integer);
     function RunFixtureGit(const aGit: TGitClient; const aRepo: string;
       const aArgs: TArray<string>): string;
   public
@@ -171,6 +176,24 @@ type
     procedure Diverged_ShowsOneBadgeInRowText(const aMainRef: string; const aWarns: Boolean);
     [Test]
     procedure Realign_ConfirmationNamesDiscardedCommitsAndUncommittedChanges;
+    [TestCase('Alert', 'True,False')]
+    [TestCase('Neutral', 'False,False')]
+    [TestCase('Selected alert', 'True,True')]
+    [TestCase('Selected neutral', 'False,True')]
+    procedure BadgeColours_HighContrastUsesSystemPairs(const aAlert, aSelected: Boolean);
+    [TestCase('Row', 'False')]
+    [TestCase('Selected row', 'True')]
+    procedure BadgeColours_OrdinaryThemeKeepsReadableDistinctFills(const aSelected: Boolean);
+    [Test]
+    procedure BadgeText_HighContrastMarksOnlyAlerts;
+    [TestCase('Main window', '0')]
+    [TestCase('Scan paths', '1')]
+    [TestCase('Exclusions', '2')]
+    [TestCase('Status filter help', '3')]
+    [TestCase('Text details', '4')]
+    procedure Colours_PairEveryBackgroundWithItsTextColour(const aForm: Integer);
+    [Test]
+    procedure Dfm_FilesContainNoTLabel;
     [Test]
     procedure RepositoryPopup_OffersLastOperationErrors;
     [Test]
@@ -2420,6 +2443,119 @@ begin
       SetFileAttributes(PChar(lFile), FILE_ATTRIBUTE_NORMAL);
     TDirectory.Delete(lRepo, True);
   end;
+end;
+
+procedure TUiFormTests.BadgeColours_HighContrastUsesSystemPairs(const aAlert, aSelected: Boolean);
+var
+  lColors: TBadgeColors;
+  lBack, lText: TColor;
+begin
+  lBack := clWindow;
+  lText := clWindowText;
+  if aSelected then
+  begin
+    lBack := clHighlight;
+    lText := clHighlightText;
+  end;
+  lColors := BadgeColors(True, aAlert, aSelected);
+  Assert.AreEqual(Integer(lBack), Integer(lColors.Background));
+  Assert.AreEqual(Integer(lText), Integer(lColors.Text));
+  // Fills stay the system pair; the border (and the text marker) set an alert apart.
+  if aAlert then
+    Assert.AreEqual(Integer(lText), Integer(lColors.Border), 'Alert border must be visible')
+  else
+    Assert.AreEqual(Integer(lBack), Integer(lColors.Border), 'Neutral badge has no visible border');
+end;
+
+procedure TUiFormTests.BadgeColours_OrdinaryThemeKeepsReadableDistinctFills(const aSelected: Boolean);
+var
+  lAlert, lNeutral: TBadgeColors;
+begin
+  lAlert := BadgeColors(False, True, aSelected);
+  lNeutral := BadgeColors(False, False, aSelected);
+  // Explicit RGB pairs: a system text colour on a fixed fill is exactly the defect.
+  Assert.IsTrue((Integer(lAlert.Background) >= 0) and (Integer(lAlert.Text) >= 0), 'Alert pair');
+  Assert.IsTrue((Integer(lNeutral.Background) >= 0) and (Integer(lNeutral.Text) >= 0), 'Neutral pair');
+  Assert.IsTrue(ContrastRatio(lAlert.Text, lAlert.Background) >= 4.5, 'Alert contrast');
+  Assert.IsTrue(ContrastRatio(lNeutral.Text, lNeutral.Background) >= 4.5, 'Neutral contrast');
+  Assert.AreNotEqual(Integer(lAlert.Background), Integer(lNeutral.Background));
+  Assert.IsTrue(Abs(ContrastRatio(clBlack, clWhite) - 21) < 0.01, 'Contrast formula');
+  if aSelected then
+    Assert.AreEqual(Integer(clHighlightText), Integer(lAlert.Border), 'Badge edge must show on the highlight');
+end;
+
+procedure TUiFormTests.BadgeText_HighContrastMarksOnlyAlerts;
+var
+  lBadge: TRepoBadge;
+begin
+  lBadge.Caption := 'Behind: 1';
+  lBadge.Alert := True;
+  Assert.AreEqual('! Behind: 1', BadgePaintText(lBadge, True));
+  Assert.AreEqual('Behind: 1', BadgePaintText(lBadge, False));
+  lBadge.Alert := False;
+  Assert.AreEqual('Behind: 1', BadgePaintText(lBadge, True));
+end;
+
+procedure TUiFormTests.CheckColourPairs(const aControl: TControl; const aBackground: TColor;
+  const aProblems: TStrings; var aChecked: Integer);
+var
+  lAccess: TControlAccess;
+  lBackground, lText: TColor;
+  i: Integer;
+begin
+  // The folder frame is owned and tested separately; native status and tree controls paint themselves.
+  if aControl is TFolderTreeFrame then
+    Exit;
+  lAccess := TControlAccess(aControl);
+  lBackground := aBackground;
+  if (aControl is TCustomForm) or (aControl is TCustomPanel) or (aControl is TCustomStaticText) or
+    (aControl is TCustomEdit) or (aControl is TCustomCombo) then
+  begin
+    if not ((aControl is TCustomStaticText) and lAccess.ParentColor) then
+      lBackground := lAccess.Color;
+    lText := lAccess.Font.Color;
+    Inc(aChecked);
+    if not (((lBackground = clWindow) and (lText = clWindowText)) or
+      ((lBackground = clBtnFace) and (lText = clBtnText))) then
+      aProblems.Add(Format('%s: %s on %s', [aControl.Name, ColorToString(lText), ColorToString(lBackground)]));
+  end;
+  if aControl is TWinControl then
+    for i := 0 to TWinControl(aControl).ControlCount - 1 do
+      CheckColourPairs(TWinControl(aControl).Controls[i], lBackground, aProblems, aChecked);
+end;
+
+procedure TUiFormTests.Colours_PairEveryBackgroundWithItsTextColour(const aForm: Integer);
+var
+  g: TGarbos;
+  lForm: TCustomForm;
+  lProblems: TStringList;
+  lChecked: Integer;
+begin
+  case aForm of
+    0: GC(lForm, TTestMainForm.Create(nil), g);
+    1: GC(lForm, TfrmScanPathsDialog.Create(nil), g);
+    2: GC(lForm, TRepositoryExclusionsDialog.Create(nil), g);
+    3: GC(lForm, TfrmStatusFilterHelp.Create(nil), g);
+  else
+    GC(lForm, TfrmTextDetailsDialog.Create(nil), g);
+  end;
+  GC(lProblems, TStringList.Create, g);
+  lChecked := 0;
+  CheckColourPairs(lForm, clWindow, lProblems, lChecked);
+  Assert.IsTrue(lChecked > 1, 'The form tree must have been walked');
+  Assert.AreEqual('', Trim(lProblems.Text));
+end;
+
+procedure TUiFormTests.Dfm_FilesContainNoTLabel;
+var
+  lFiles: TArray<string>;
+  lFile: string;
+begin
+  lFiles := TDirectory.GetFiles(TPath.Combine(ExtractFilePath(ParamStr(0)), '..\src'), '*.dfm');
+  Assert.IsTrue(Length(lFiles) >= 5, 'The form definitions must be found');
+  for lFile in lFiles do
+    Assert.IsFalse(TFile.ReadAllText(lFile).Contains(': TLabel'),
+      'Static captions must be TStaticText: ' + ExtractFileName(lFile));
 end;
 
 procedure TUiFormTests.RepositoryPopup_OffersLastOperationErrors;
