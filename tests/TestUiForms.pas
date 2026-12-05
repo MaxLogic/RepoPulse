@@ -20,10 +20,12 @@ type
 
   TTestMainForm = class(TfrmMain)
   protected
+    procedure InvalidateRepositoryColors; override;
     function RepositoryCachePath: string; override;
   public
     class var CachePathForTest: string;
   public
+    fColorInvalidations: Integer;
     fBulkSummaryCount: Integer;
     fImmediateErrorCount: Integer;
     fLastDialogCaption: string;
@@ -2868,6 +2870,12 @@ begin
   Assert.AreEqual('[Branch: main][Fetch failed]' + aExpected.Replace(';', ','), lText);
 end;
 
+procedure TTestMainForm.InvalidateRepositoryColors;
+begin
+  inherited;
+  Inc(fColorInvalidations);
+end;
+
 procedure TUiFormTests.SystemColourMessages_RepaintTheRepositoryList(const aMessage: Integer);
 var
   g: TGarbos;
@@ -2880,17 +2888,11 @@ begin
   lStatus.HasProblem := True;
   lForm.AddStatusForTest(lStatus);
   lForm.FocusRootAfterRefreshForTest(lStatus.RepoRoot);
-  // Shown off screen and without activation, so Windows keeps an update region for the list.
-  lForm.Position := poDesigned;
-  lForm.SetBounds(-20000, -20000, 1200, 800);
-  ShowWindow(lForm.Handle, SW_SHOWNOACTIVATE);
-  lForm.Visible := True;
-  lForm.RepoTree.Update;
-  ValidateRect(lForm.RepoTree.Handle, nil);
-  Assert.IsFalse(GetUpdateRect(lForm.RepoTree.Handle, nil, False), 'The list starts fully painted');
+  // Observe the explicit repaint request independently of desktop visibility.
+  lForm.fColorInvalidations := 0;
   // Sent to this form only; the machine's colours and contrast theme stay as they are.
   SendMessage(lForm.Handle, aMessage, 0, 0);
-  Assert.IsTrue(GetUpdateRect(lForm.RepoTree.Handle, nil, False), 'The list must repaint');
+  Assert.AreEqual(1, lForm.fColorInvalidations, 'The list must repaint');
   // Colours stay symbolic system colours, so the repaint reads their current values.
   Assert.AreEqual(Integer(clWindow), Integer(BadgeColors(True, True, False).Background));
   Assert.AreEqual(Integer(clWindowText), Integer(BadgeColors(True, True, False).Text));

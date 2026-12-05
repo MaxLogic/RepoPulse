@@ -150,6 +150,7 @@ type
       aNode: PVirtualNode; aColumn: TColumnIndex; aTextType: TVSTTextType);
     procedure tmrUiTimer(Sender: TObject);
   protected
+    procedure InvalidateRepositoryColors; virtual;
     procedure ApplyRepositoryExclusions(const aPatterns: TArray<string>);
     function RepositoryCachePath: string; virtual;
     function RepositoryCache: TRepoCache;
@@ -619,14 +620,17 @@ end;
 procedure TfrmMain.CMSysColorChange(var aMessage: TMessage);
 begin
   inherited;
-  // The repository rows are custom painted; repaint them with the new system colours.
-  RepoTree.Invalidate;
+  InvalidateRepositoryColors;
 end;
 
 procedure TfrmMain.CMWinIniChange(var aMessage: TMessage);
 begin
   inherited;
-  // Switching a contrast theme on or off is announced as a settings change.
+  InvalidateRepositoryColors;
+end;
+
+procedure TfrmMain.InvalidateRepositoryColors;
+begin
   RepoTree.Invalidate;
 end;
 
