@@ -40,7 +40,6 @@ object frmMain: TfrmMain
     Font.Style = []
     ParentFont = False
     TabOrder = 0
-    OnResize = pnlToolbarResize
     object pnlToolbarContent: TPanel
       Left = 16
       Top = 8

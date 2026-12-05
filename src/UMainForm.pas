@@ -127,7 +127,6 @@ type
     procedure FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
     procedure SettingsEditExit(aSender: TObject);
     procedure pnlRepoAreaResize(aSender: TObject);
-    procedure pnlToolbarResize(aSender: TObject);
     procedure btnBrowseStartClick(Sender: TObject);
     procedure btnScanClick(Sender: TObject);
     procedure btnAnalyzeReposClick(aSender: TObject);
@@ -160,6 +159,7 @@ type
       aNode: PVirtualNode; aColumn: TColumnIndex; aTextType: TVSTTextType);
     procedure tmrUiTimer(Sender: TObject);
   protected
+    procedure AlignControls(aControl: TControl; var aRect: TRect); override;
     procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
     procedure ArrangeToolbar;
     procedure ApplyButtonIconColors;
@@ -251,6 +251,7 @@ type
     function EmptyListText(const aCause: TEmptyListCause): string;
     procedure UpdateEmptyListMessage;
     procedure FitEmptyListMessage;
+    procedure ArrangeToolbarForWidth(const aToolbarWidth: Integer);
     function StatusJobActive: Boolean;
     function FilterListOpen: Boolean;
     procedure ForgetStatusMessage;
@@ -611,12 +612,30 @@ begin
   ArrangeToolbar;
 end;
 
-procedure TfrmMain.pnlToolbarResize(aSender: TObject);
+// The toolbar's height depends on the width it gets, and the panels below it are placed from that height. A height
+// set from the toolbar's own resize comes too late: the form is still aligning and drops that request, so the
+// panels keep covering the second row until the next resize. Arranging first gives this pass the final height.
+procedure TfrmMain.AlignControls(aControl: TControl; var aRect: TRect);
+var
+  lToolbarWidth: Integer;
 begin
-  ArrangeToolbar;
+  if not (csLoading in ComponentState) and (pnlToolbar <> nil) and pnlToolbar.Visible then
+  begin
+    lToolbarWidth := aRect.Width;
+    if pnlToolbar.AlignWithMargins then
+      Dec(lToolbarWidth, pnlToolbar.Margins.Left + pnlToolbar.Margins.Right);
+    ArrangeToolbarForWidth(lToolbarWidth);
+  end;
+  inherited;
 end;
 
 procedure TfrmMain.ArrangeToolbar;
+begin
+  if pnlToolbar <> nil then
+    ArrangeToolbarForWidth(pnlToolbar.Width);
+end;
+
+procedure TfrmMain.ArrangeToolbarForWidth(const aToolbarWidth: Integer);
 
   function OuterWidth(const aControl: TControl): Integer;
   begin
@@ -644,7 +663,8 @@ begin
     for i := 0 to pnlToolbarActions.ControlCount - 1 do
       if pnlToolbarActions.Controls[i].Visible then
         Inc(lActionsWidth, OuterWidth(pnlToolbarActions.Controls[i]));
-    lAvailable := pnlToolbar.ClientWidth - pnlToolbar.Padding.Left - pnlToolbar.Padding.Right;
+    lAvailable := aToolbarWidth - (pnlToolbar.Width - pnlToolbar.ClientWidth) - pnlToolbar.Padding.Left -
+      pnlToolbar.Padding.Right;
     lFieldsHeight := OuterHeight(pnlFilterField);
     lActionsHeight := OuterHeight(btnScan);
     if lAvailable < OuterWidth(pnlFilterField) + OuterWidth(pnlStatusFilter) + lActionsWidth then

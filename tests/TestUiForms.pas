@@ -343,6 +343,9 @@ type
     procedure StatusBar_JobProgressAndSummaryOutrankEmptyListAdvice;
     [Test]
     procedure StatusBar_FollowsTheEmptyListMessageOnEveryTransition;
+    [TestCase('96 DPI', '2,2')]
+    [TestCase('150 percent', '3,2')]
+    procedure Toolbar_PanelsStayBelowTheToolbarAfterAnOutsideResize(const aScaleM, aScaleD: Integer);
   end;
 
 implementation
@@ -4942,6 +4945,56 @@ begin
     g.Clear;
     TTestMainForm.CachePathForTest := '';
     TDirectory.Delete(lRoot, True);
+  end;
+end;
+
+// Resizes the window the way the user or Windows does, without going through the VCL's size properties.
+procedure ResizeFromOutside(const aForm: TTestMainForm; const aClientWidth: Integer);
+begin
+  SetWindowPos(aForm.Handle, 0, 0, 0, aForm.Width + aClientWidth - aForm.ClientWidth, aForm.Height,
+    SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE or SWP_NOOWNERZORDER);
+end;
+
+procedure AssertPanelsBelowToolbar(const aForm: TTestMainForm; const aStep: string);
+var
+  lToolbarBottom: Integer;
+  lPanels: TArray<TControl>;
+begin
+  lToolbarBottom := RectInForm(aForm.pnlToolbar).Bottom;
+  Assert.IsTrue(RectInForm(aForm.btnSettings).Bottom <= lToolbarBottom, aStep + ': the commands fit the toolbar');
+  lPanels := [aForm.ActivityPanel, aForm.FolderPane, aForm.pnlRepoArea];
+  for var lPanel in lPanels do
+    Assert.IsTrue(RectInForm(lPanel).Top >= lToolbarBottom, Format('%s: %s starts at %d, the toolbar ends at %d',
+      [aStep, lPanel.Name, RectInForm(lPanel).Top, lToolbarBottom]));
+end;
+
+procedure TUiFormTests.Toolbar_PanelsStayBelowTheToolbarAfterAnOutsideResize(const aScaleM, aScaleD: Integer);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lOneRowFits: Boolean;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.ShowOffscreenForTest;
+  try
+    if aScaleM <> aScaleD then
+      lForm.ScaleBy(aScaleM, aScaleD);
+    lForm.ActivityPanel.Visible := True;
+    // One row needs 1209 px at 96 DPI; Windows caps the window at the screen size.
+    ResizeFromOutside(lForm, MulDiv(1300, aScaleM, aScaleD));
+    lOneRowFits := lForm.pnlToolbarActions.Align = alRight;
+    AssertPanelsBelowToolbar(lForm, 'wide');
+    if aScaleM = aScaleD then
+      Assert.IsTrue(lOneRowFits, 'One row at 1300 px');
+    ResizeFromOutside(lForm, MulDiv(1044, aScaleM, aScaleD));
+    Assert.IsTrue(lForm.pnlToolbarActions.Align = alBottom, 'The commands move to a second row');
+    AssertPanelsBelowToolbar(lForm, 'one row to two');
+    ResizeFromOutside(lForm, MulDiv(1300, aScaleM, aScaleD));
+    if lOneRowFits then
+      Assert.IsTrue(lForm.pnlToolbarActions.Align = alRight, 'The commands return to one row');
+    AssertPanelsBelowToolbar(lForm, 'two rows to one');
+  finally
+    lForm.HideAfterTest;
   end;
 end;
 
