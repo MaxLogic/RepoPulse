@@ -4451,6 +4451,12 @@ var
   lActive: TWinControl;
 begin
   GC(lForm, TTestMainForm.Create(nil), g);
+  // Jobs start only after startup; its completion message would otherwise arrive with the view flush below.
+  lForm.FinishStartupForTest;
+  lForm.cboStatusFilter.ItemIndex := Ord(TRepoFilter.rfAll);
+  lForm.cboStatusFilterChange(nil);
+  lForm.AddRepoForTest('C:\RepoPulseFixture\Waiting');
+  lForm.FlushRepoViewForTest;
   lActive := lForm.ActiveControl;
   lEvent := Default(TUiEvent);
   lEvent.Kind := TUiEventKind.uekProgressStart;
