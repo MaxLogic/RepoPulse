@@ -52,7 +52,7 @@ resourcestring
   rsBadgeBranch = 'Branch: %s';
   rsBadgePullFailed = 'Pull failed';
   rsBadgePushFailed = 'Push failed';
-  rsBadgeScanFailed = 'Scan failed';
+  rsBadgeScanFailed = 'Analysis failed';
   rsBadgeUnrelatedHistory = 'Unrelated history';
   rsBadgeFetchFailed = 'Fetch failed';
   rsBadgeNoOrigin = 'No origin';

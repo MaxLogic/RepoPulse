@@ -40,11 +40,11 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
       BorderStyle = bsNone
       Color = clWindow
       Lines.Strings = (
-        'Needs attention: analyzed repositories with any Git, scan, Pull, or Push problem.'
+        'Needs attention: analyzed repositories with any Git, analysis, Pull, or Push problem.'
         ''
         'Operation failed: the last Pull or Push failed during this application session.'
         ''
-        'Scan failed: repository status could not be scanned.'
+        'Analysis failed: the Git state of the repository could not be read. Choose Analyze this repo in the repository menu to try again.'
         ''
         'Unrelated history: HEAD and upstream have no common ancestor; ahead/behind counts are suppressed and Pull all is disabled.'
         ''
@@ -62,7 +62,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
         ''
         'No issues: analyzed repositories with none of the Needs attention conditions. Up to date describes synchronization; Dirty describes working-tree changes.'
         ''
-        'All: every discovered repository, including waiting and failed rows.'
+        'All: every known repository, including rows that are not analyzed or whose analysis failed.'
         ''
         'Not analyzed: known repositories without an analysis result.')
       ReadOnly = True

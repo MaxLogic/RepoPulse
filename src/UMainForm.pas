@@ -22,6 +22,8 @@ type
   TRepoFilter = (rfAttention, rfOperationFailed, rfScanFailed, rfUnrelatedHistory,
     rfReadyToPull, rfBehindOnly, rfDiverged, rfAhead, rfDirty, rfDetached, rfNoIssues, rfAll, rfNotAnalyzed);
 
+  TSettingField = (sfFolderDepth, sfAnalysisThreads, sfActionThreads, sfFetchInterval);
+
   TRepositoryOperationKind = (rokDiscovery, rokAnalysis);
   TRepositoryOperationRequest = record
     Kind: TRepositoryOperationKind;
@@ -88,6 +90,7 @@ type
     pnlCacheField: TPanel;
     edtCacheTtl: TEdit;
     lblCacheTtl: TStaticText;
+    lblCacheTtlHelp: TStaticText;
     chkDebugLog: TCheckBox;
     pnlDebugPathField: TPanel;
     edtDebugLogPath: TEdit;
@@ -118,6 +121,8 @@ type
     BalloonHint: TBalloonHint;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
+    procedure FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
+    procedure SettingsEditExit(aSender: TObject);
     procedure btnBrowseStartClick(Sender: TObject);
     procedure btnScanClick(Sender: TObject);
     procedure btnAnalyzeReposClick(aSender: TObject);
@@ -165,6 +170,8 @@ type
     procedure RefreshRepoTree(const aSelectionRoot: string = '');
     procedure ShowBulkActionSummary(const aCaption, aText: string); virtual;
     procedure ShowImmediateActionError(const aCaption, aText: string); virtual;
+    procedure ShowSettingsError(const aText: string); virtual;
+    function AppSettings: TAppSettings;
     procedure UpdateSearchFilterCaption(const aMatchedCount, aDiscoveredCount: Integer;
       const aHasCounts: Boolean);
   private
@@ -178,6 +185,7 @@ type
     fCacheLoadThread: TThread;
     fCacheLoading: Boolean;
     fCommitDialogOpen: Boolean;
+    fValidatingSettings: Boolean;
     fCacheFilePath: string;
     fCancelToken: iCancelToken;
     fActionThreads: TList<TThread>;
@@ -210,7 +218,17 @@ type
     procedure LoadSettingsToUi;
     procedure FolderSelectionChanged(aSender: TObject);
     procedure FolderDiscoverHere(aSender: TObject; const aPath: string);
-    function ReadSettingsFromUi(out aError: string): Boolean;
+    function ReadSettingsFromUi(out aField: TSettingField; out aError: string): Boolean;
+    function SettingFieldEdit(const aField: TSettingField): TEdit;
+    function TryReadSettingField(const aField: TSettingField; out aValue: Integer;
+      out aError: string): Boolean;
+    procedure StoreSettingField(const aField: TSettingField; const aValue: Integer);
+    function ValidateSettingField(const aField: TSettingField): Boolean;
+    function ValidateAllSettingFields: Boolean;
+    procedure ReportInvalidSetting(const aField: TSettingField; const aError: string);
+    function TryReadSettingsForJob: Boolean;
+    procedure FocusIfPossible(const aControl: TWinControl);
+    procedure MoveFocusBetweenPanes(const aBackward: Boolean);
     function ResolveIgnoreDirsPath: string;
     function GetRelativeRepoPath(const aRepoRoot: string): string;
     procedure UpdateStatusFilterItems;
@@ -275,25 +293,31 @@ uses
 
 resourcestring
   rsNoMatchingPrefix = 'No repositories match the current filters.';
-  rsNoMatchingRepositories = 'Clear search and status filters, change folder selection, or open Exclusions.';
+  rsNoMatchingRepositories = 'Choose Clear filters (Alt+I), change the folder selection, or open Exclusions (Alt+E).';
   rsExclusions = '&Exclusions...';
   rsExclusionsCount = '&Exclusions (%d)...';
   rsVisibleRepositoryCount = 'Showing %d of %d known repositories.';
-  rsFormCaption = 'RepoPulse - Scan Git Repos';
+  rsFormCaption = 'RepoPulse';
   rsSettingsHeader = 'Settings';
   rsTraversalOptions = 'Traversal &options...';
-  rsStatusFilter = 'Status Filter';
-  rsMaxDepth = 'Max depth';
-  rsThrottle = 'Scan &threads';
-  rsActionThrottle = 'Pull/Push t&hreads';
-  rsCacheTtl = 'Refresh Interval';
-  rsDebugLog = 'Debug log';
-  rsDebugLogPath = 'Debug log path';
+  rsStatusFilter = 'S&tatus Filter';
+  rsMaxDepth = 'Folde&r depth for Update Repo list';
+  rsThrottle = 'Anal&ysis threads';
+  rsActionThrottle = 'Pull a&nd Push threads';
+  rsCacheTtl = 'Fetch inter&val in seconds';
+  rsCacheTtlDescription = 'Analyze fetches a remote again when its last fetch is older than this. 0 fetches every time.';
+  rsDebugLog = 'De&bug log';
+  rsDebugLogPath = 'Debu&g log path';
+  rsFieldFolderDepth = 'Folder depth';
+  rsFieldAnalysisThreads = 'Analysis threads';
+  rsFieldActionThreads = 'Pull and Push threads';
+  rsFieldFetchInterval = 'Fetch interval';
+  rsErrSettingWholeNumber = '%s must be a whole number of %d or more.';
   rsRowClean = 'Clean';
   rsRowParent = 'In %s';
   rsFilterAttention = 'Needs attention';
   rsFilterOperationFailed = 'Operation failed';
-  rsFilterScanFailed = 'Scan failed';
+  rsFilterScanFailed = 'Analysis failed';
   rsFilterUnrelatedHistory = 'Unrelated history';
   rsFilterReadyToPull = 'Safe pull: no local changes and behind';
   rsFilterBehindOnly = 'Behind, not ahead';
@@ -306,8 +330,8 @@ resourcestring
   rsFilterNotAnalyzed = 'Not analyzed';
   rsNotAnalyzedEmpty = '%d not analyzed. Select Not analyzed or All, then Analyze Repos.';
   rsFilterCountFmt = '%s (%d)';
-  rsPullAll = 'Pull all';
-  rsPushAll = 'Push all';
+  rsPullAll = '&Pull all';
+  rsPushAll = 'Pus&h all';
   rsPullVisibleHint = 'Runs Pull for every visible repository with a Pull action. ' +
     'Search Filter and Status Filter define the visible subset.';
   rsPushVisibleHint = 'Runs Push for every visible repository with a Push action. ' +
@@ -316,17 +340,17 @@ resourcestring
     'and Pull all and Push all use that visible subset.';
   rsStatusFilterHint = 'Narrows the current repository list. Pull all and Push all use only ' +
     'repositories visible in this status.';
-  rsRescanAction = 'Rescan';
+  rsRescanAction = 'Analyze';
   rsRescanCaption = '&Analyze this repo';
   rsTortoiseGitCommit = '&TortoiseGit Commit...';
   rsTortoiseGitSync = 'TortoiseGit &Sync...';
   rsTortoiseGitLog = 'TortoiseGit &Log...';
   rsLastPullError = 'Show last Pull &error...';
   rsLastPushError = 'Show last Pus&h error...';
-  rsLastScanError = 'Show last Sca&n error...';
+  rsLastScanError = 'Show last A&nalysis error...';
   rsLastPullErrorTitle = 'Last Pull error';
   rsLastPushErrorTitle = 'Last Push error';
-  rsLastScanErrorTitle = 'Last Scan error';
+  rsLastScanErrorTitle = 'Last analysis error';
   rsFilterHelpTitle = 'Search Filter Help';
   rsFilterHelp = 'The filter uses an Everything-inspired search syntax.'#13#10#13#10 +
     'Words separated by spaces must all match.'#13#10 +
@@ -346,20 +370,20 @@ resourcestring
 
 const
   rsTargetName = 'Search &Filter';
-  rsScan = 'Update Repo list';
-  rsAnalyzeRepos = 'Analyze Repos';
+  rsScan = '&Update Repo list';
+  rsAnalyzeRepos = '&Analyze Repos';
   rsScanActivity = 'Updating repository list...';
   rsAnalyzeActivity = 'Analyzing repositories...';
-  rsDiscoveryOperation = 'Repository list update';
-  rsAnalysisOperation = 'Repository analysis';
+  rsDiscoveryOperation = 'Update Repo list';
+  rsAnalysisOperation = 'Analysis';
   rsDiscoveryComplete = 'Repository list updated: %d found, %d visible overall.';
   rsAnalysisComplete = 'Analysis completed: %d of %d repositories.';
   rsOperationCancelled = '%s cancelled.';
   rsOperationFailed = '%s failed: %s';
-  rsCancel = 'Cancel';
-  rsSettings = 'Settings';
-  rsShowLog = 'Show log';
-  rsHideLog = 'Hide log';
+  rsCancel = '&Cancel';
+  rsSettings = '&Settings';
+  rsShowLog = 'Show &log';
+  rsHideLog = 'Hide &log';
   rsPull = 'Pull';
   rsCommit = 'Commit';
   rsPush = 'Push';
@@ -372,17 +396,8 @@ const
   rsPushMenu = 'P&ush';
   rsRealignMenu = '&Realign branch to remote main...';
   rsOpenFolderMenu = '&Open folder...';
-  rsInvalidInput = 'Invalid input: ';
-  rsErrMaxDepthNumber = 'MaxDepth must be a number';
-  rsErrMaxDepthRange = 'MaxDepth must be >= 0';
-  rsErrThrottleNumber = 'ThrottleLimit must be a number';
-  rsErrThrottleRange = 'ThrottleLimit must be >= 1';
-  rsErrActionThrottleNumber = 'Pull/Push threads must be a number';
-  rsErrActionThrottleRange = 'Pull/Push threads must be >= 1';
-  rsErrCacheTtlNumber = 'CacheTtlSeconds must be a number';
-  rsErrCacheTtlRange = 'CacheTtlSeconds must be >= 0';
   rsStatusReady = 'Ready';
-  rsStatusScanning = 'Scanning...';
+  rsStatusScanning = 'Working...';
   rsLoadingInventory = 'Loading saved repositories...';
   rsAnalysisRequired = 'Analyze this repository before changing it.';
   rsInventoryLoaded = 'Saved repositories loaded: %d';
@@ -410,7 +425,8 @@ const
   rsRealignNotDirty = 'There are no uncommitted changes to tracked files.';
 
 const
-  cLogScanStarted = 'Repository operation started.';
+  cLogDiscoveryStarted = 'Update Repo list started.';
+  cLogAnalysisStarted = 'Analysis started: %d repositories.';
   cLogScanCancelled = 'Cancel requested.';
   cLogAction = 'Action';
   cLogActionOk = 'OK';
@@ -475,6 +491,7 @@ begin
   lblThrottle.Caption := rsThrottle;
   lblActionThrottle.Caption := rsActionThrottle;
   lblCacheTtl.Caption := rsCacheTtl;
+  lblCacheTtlHelp.Caption := rsCacheTtlDescription;
   chkDebugLog.Caption := rsDebugLog;
   lblDebugLogPath.Caption := rsDebugLogPath;
   lblTargetName.Caption := rsTargetName;
@@ -695,16 +712,13 @@ end;
 procedure TfrmMain.FolderDiscoverHere(aSender: TObject; const aPath: string);
 var
   lRequest: TRepositoryOperationRequest;
-  lError, lSearchText: string;
+  lSearchText: string;
 begin
   if RepositoryJobBlocked or (Trim(aPath) = '') then
     Exit;
   lSearchText := cboTargetName.Text;
-  if not ReadSettingsFromUi(lError) then
-  begin
-    MessageDlg(rsInvalidInput + lError, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   cboTargetName.Text := lSearchText;
   fSettings.TargetRepoName := lSearchText;
   fSettings.Save;
@@ -715,7 +729,144 @@ begin
   StartRepositoryOperation(lRequest);
 end;
 
-function TfrmMain.ReadSettingsFromUi(out aError: string): Boolean;
+function TfrmMain.SettingFieldEdit(const aField: TSettingField): TEdit;
+begin
+  case aField of
+    TSettingField.sfFolderDepth: Result := edtMaxDepth;
+    TSettingField.sfAnalysisThreads: Result := edtThrottle;
+    TSettingField.sfActionThreads: Result := edtActionThrottle;
+  else
+    Result := edtCacheTtl;
+  end;
+end;
+
+function TfrmMain.TryReadSettingField(const aField: TSettingField; out aValue: Integer;
+  out aError: string): Boolean;
+var
+  lName: string;
+  lMinimum: Integer;
+begin
+  aError := '';
+  case aField of
+    TSettingField.sfFolderDepth:
+      begin
+        lName := rsFieldFolderDepth;
+        lMinimum := 0;
+      end;
+    TSettingField.sfAnalysisThreads:
+      begin
+        lName := rsFieldAnalysisThreads;
+        lMinimum := 1;
+      end;
+    TSettingField.sfActionThreads:
+      begin
+        lName := rsFieldActionThreads;
+        lMinimum := 1;
+      end;
+  else
+    lName := rsFieldFetchInterval;
+    lMinimum := 0;
+  end;
+  Result := TryStrToInt(Trim(SettingFieldEdit(aField).Text), aValue) and (aValue >= lMinimum);
+  if not Result then
+    aError := Format(rsErrSettingWholeNumber, [lName, lMinimum]);
+end;
+
+procedure TfrmMain.StoreSettingField(const aField: TSettingField; const aValue: Integer);
+begin
+  case aField of
+    TSettingField.sfFolderDepth: fSettings.MaxDepth := aValue;
+    TSettingField.sfAnalysisThreads: fSettings.ThrottleLimit := aValue;
+    TSettingField.sfActionThreads: fSettings.ActionThrottleLimit := aValue;
+  else
+    fSettings.CacheTtlSeconds := aValue;
+  end;
+end;
+
+procedure TfrmMain.ShowSettingsError(const aText: string);
+begin
+  MessageDlg(aText, mtWarning, [mbOK], 0);
+end;
+
+function TfrmMain.AppSettings: TAppSettings;
+begin
+  Result := fSettings;
+end;
+
+procedure TfrmMain.FocusIfPossible(const aControl: TWinControl);
+begin
+  // ActiveControl works for a hidden form too; SetFocus would raise there.
+  if (aControl <> nil) and aControl.CanFocus then
+    ActiveControl := aControl;
+end;
+
+procedure TfrmMain.ReportInvalidSetting(const aField: TSettingField; const aError: string);
+var
+  lWasValidating: Boolean;
+begin
+  // Moving focus back fires the OnExit of the control that just received it; ignore those.
+  lWasValidating := fValidatingSettings;
+  fValidatingSettings := True;
+  try
+    if not pnlSettingsDrawer.Visible then
+    begin
+      pnlSettingsDrawer.Visible := True;
+      pnlSettingsDrawer.BringToFront;
+    end;
+    ShowSettingsError(aError);
+    FocusIfPossible(SettingFieldEdit(aField));
+  finally
+    fValidatingSettings := lWasValidating;
+  end;
+end;
+
+function TfrmMain.ValidateSettingField(const aField: TSettingField): Boolean;
+var
+  lValue: Integer;
+  lError: string;
+begin
+  Result := TryReadSettingField(aField, lValue, lError);
+  if Result then
+    StoreSettingField(aField, lValue)
+  else
+    ReportInvalidSetting(aField, lError);
+end;
+
+function TfrmMain.ValidateAllSettingFields: Boolean;
+var
+  lField: TSettingField;
+begin
+  for lField := Low(TSettingField) to High(TSettingField) do
+    if not ValidateSettingField(lField) then
+      Exit(False);
+  Result := True;
+end;
+
+procedure TfrmMain.SettingsEditExit(aSender: TObject);
+var
+  lField: TSettingField;
+begin
+  if fValidatingSettings or fShuttingDown then
+    Exit;
+  for lField := Low(TSettingField) to High(TSettingField) do
+    if aSender = SettingFieldEdit(lField) then
+    begin
+      ValidateSettingField(lField);
+      Exit;
+    end;
+end;
+
+function TfrmMain.TryReadSettingsForJob: Boolean;
+var
+  lField: TSettingField;
+  lError: string;
+begin
+  Result := ReadSettingsFromUi(lField, lError);
+  if not Result then
+    ReportInvalidSetting(lField, lError);
+end;
+
+function TfrmMain.ReadSettingsFromUi(out aField: TSettingField; out aError: string): Boolean;
 var
   g: TGarbos;
   lNum: Integer;
@@ -724,57 +875,22 @@ var
   lFound: Boolean;
   lItem: string;
   lRepoNameHistory: TArray<string>;
+  lField: TSettingField;
 begin
   aError := '';
-  Result := False;
-
-  if not TryStrToInt(Trim(edtMaxDepth.Text), lNum) then
+  aField := TSettingField.sfFolderDepth;
+  // Check every field before storing any, so a rejected job leaves the settings unchanged.
+  for lField := Low(TSettingField) to High(TSettingField) do
+    if not TryReadSettingField(lField, lNum, aError) then
+    begin
+      aField := lField;
+      Exit(False);
+    end;
+  for lField := Low(TSettingField) to High(TSettingField) do
   begin
-    aError := rsErrMaxDepthNumber;
-    Exit(False);
+    TryReadSettingField(lField, lNum, aError);
+    StoreSettingField(lField, lNum);
   end;
-  if lNum < 0 then
-  begin
-    aError := rsErrMaxDepthRange;
-    Exit(False);
-  end;
-  fSettings.MaxDepth := lNum;
-
-  if not TryStrToInt(Trim(edtThrottle.Text), lNum) then
-  begin
-    aError := rsErrThrottleNumber;
-    Exit(False);
-  end;
-  if lNum < 1 then
-  begin
-    aError := rsErrThrottleRange;
-    Exit(False);
-  end;
-  fSettings.ThrottleLimit := lNum;
-
-  if not TryStrToInt(Trim(edtActionThrottle.Text), lNum) then
-  begin
-    aError := rsErrActionThrottleNumber;
-    Exit(False);
-  end;
-  if lNum < 1 then
-  begin
-    aError := rsErrActionThrottleRange;
-    Exit(False);
-  end;
-  fSettings.ActionThrottleLimit := lNum;
-
-  if not TryStrToInt(Trim(edtCacheTtl.Text), lNum) then
-  begin
-    aError := rsErrCacheTtlNumber;
-    Exit(False);
-  end;
-  if lNum < 0 then
-  begin
-    aError := rsErrCacheTtlRange;
-    Exit(False);
-  end;
-  fSettings.CacheTtlSeconds := lNum;
 
   fSettings.DebugLogEnabled := chkDebugLog.Checked;
   fSettings.DebugLogPath := Trim(edtDebugLogPath.Text);
@@ -1049,7 +1165,6 @@ procedure TfrmMain.RunBulkAction(const aAction: TRepoAction);
 var
   lActionName: string;
   lDone: Integer;
-  lError: string;
   lEvent: TUiEvent;
   i: Integer;
   lMaxThreads: Integer;
@@ -1061,11 +1176,8 @@ var
 begin
   if fShuttingDown or RepositoryJobBlocked then
     Exit;
-  if not ReadSettingsFromUi(lError) then
-  begin
-    MessageDlg(rsInvalidInput + lError, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   fSettings.Save;
   case aAction of
     TRepoAction.raPull:
@@ -1804,15 +1916,11 @@ end;
 procedure TfrmMain.StartAnalysis(const aRoots: TArray<string>);
 var
   lRequest: TRepositoryOperationRequest;
-  lError: string;
 begin
   if RepositoryJobBlocked or (Length(aRoots) = 0) then
     Exit;
-  if not ReadSettingsFromUi(lError) then
-  begin
-    MessageDlg(rsInvalidInput + lError, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   fSettings.Save;
   lRequest := Default(TRepositoryOperationRequest);
   lRequest.Kind := TRepositoryOperationKind.rokAnalysis;
@@ -1864,6 +1972,7 @@ var
   lRequest: TRepositoryOperationRequest;
   lGeneration: Int64;
   lCancelToken: iCancelToken;
+  lLogText: string;
 begin
   if RepositoryJobBlocked then
     Exit;
@@ -1888,7 +1997,13 @@ begin
   UpdateStatusText(fOperationCaption);
   pbProgress.Visible := True;
   pbProgress.Style := pbstMarquee;
-  QueueLog(cLogScanStarted);
+  // The start line belongs in the log only; the status bar keeps the job caption.
+  if lRequest.Kind = TRepositoryOperationKind.rokDiscovery then
+    lLogText := cLogDiscoveryStarted
+  else
+    lLogText := Format(cLogAnalysisStarted, [Length(lRequest.Analysis.RepoRoots)]);
+  maxLog.Info(lLogText);
+  memLog.Lines.Add(lLogText);
   fScanThread := TThread.CreateAnonymousThread(
     procedure
     var
@@ -2667,16 +2782,11 @@ begin
 end;
 
 procedure TfrmMain.btnScanClick(Sender: TObject);
-var
-  lErr: string;
 begin
   if RepositoryJobBlocked then
     Exit;
-  if not ReadSettingsFromUi(lErr) then
-  begin
-    MessageDlg(rsInvalidInput + lErr, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   fSettings.Save;
   StartScan;
 end;
@@ -2725,8 +2835,73 @@ begin
   lDialog.ShowModal;
 end;
 
+procedure TfrmMain.FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
+var
+  lActive: TCustomForm;
+begin
+  // Form-level keys never act behind a modal dialog.
+  lActive := Screen.ActiveForm;
+  if (lActive <> nil) and (lActive <> Self) and (fsModal in lActive.FormState) then
+    Exit;
+  if (aKey = VK_F5) and (aShift = []) then
+  begin
+    aKey := 0;
+    if btnAnalyzeRepos.Enabled and not RepositoryJobBlocked then
+      btnAnalyzeRepos.Click;
+  end else if (aKey = VK_F6) and ((aShift = []) or (aShift = [ssShift])) then
+  begin
+    aKey := 0;
+    MoveFocusBetweenPanes(ssShift in aShift);
+  end;
+end;
+
+procedure TfrmMain.MoveFocusBetweenPanes(const aBackward: Boolean);
+var
+  lPanes: array[0..2] of TWinControl;
+  lCurrent, lNext, lStep: Integer;
+begin
+  lPanes[0] := FolderPane.FolderTree;
+  lPanes[1] := RepoTree;
+  lPanes[2] := cboTargetName;
+  lCurrent := -1;
+  if ActiveControl <> nil then
+  begin
+    if FolderPane.ContainsControl(ActiveControl) then
+      lCurrent := 0
+    else if ActiveControl = RepoTree then
+      lCurrent := 1
+    else if pnlFilterField.ContainsControl(ActiveControl) then
+      lCurrent := 2;
+  end;
+  if aBackward then
+    lStep := Length(lPanes) - 1
+  else
+    lStep := 1;
+  if lCurrent < 0 then
+  begin
+    // From any other control, F6 starts at the Folders tree and Shift+F6 at the Search Filter.
+    if aBackward then
+      lCurrent := 0
+    else
+      lCurrent := Length(lPanes) - 1;
+  end;
+  lNext := lCurrent;
+  for var i := 1 to Length(lPanes) do
+  begin
+    lNext := (lNext + lStep) mod Length(lPanes);
+    if lPanes[lNext].CanFocus then
+    begin
+      ActiveControl := lPanes[lNext];
+      Exit;
+    end;
+  end;
+end;
+
 procedure TfrmMain.btnSettingsClick(Sender: TObject);
 begin
+  // Closing Settings reports an invalid value instead of keeping it silently.
+  if pnlSettingsDrawer.Visible and not ValidateAllSettingFields then
+    Exit;
   pnlSettingsDrawer.Visible := not pnlSettingsDrawer.Visible;
   if pnlSettingsDrawer.Visible then
     pnlSettingsDrawer.BringToFront;
@@ -2777,9 +2952,9 @@ begin
   if fUiMetricsPending and (fScanThread = nil) and not lResult.HasMore then
   begin
     fUiMetricsPending := False;
+    // Internal measurement: debug log only, never the user's log drawer.
     lMetrics := Format(cLogUiMetrics, [fQueue.PeakCount, fMaxUiBatchMilliseconds]);
-    memLog.Lines.Add(lMetrics);
-    maxLog.Info(lMetrics);
+    maxLog.Debug(lMetrics);
   end;
   CleanupFinishedActionThreads;
   FinishRepositoryOperation;

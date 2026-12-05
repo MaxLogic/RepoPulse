@@ -2,7 +2,7 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   CustomHint = BalloonHint
-  Caption = 'RepoPulse - Scan Git Repos'
+  Caption = 'RepoPulse'
   ClientHeight = 720
   ClientWidth = 1338
   Color = clWindow
@@ -12,9 +12,11 @@ object frmMain: TfrmMain
   Font.Name = 'Segoe UI'
   Font.Style = []
   Position = poScreenCenter
+  KeyPreview = True
   ShowHint = True
   OnCreate = FormCreate
   OnDestroy = FormDestroy
+  OnKeyDown = FormKeyDown
   TextHeight = 17
   object pnlToolbar: TPanel
     Left = 0
@@ -138,7 +140,7 @@ object frmMain: TfrmMain
           Width = 208
           Height = 17
           AutoSize = False
-          Caption = 'Status Filter'
+          Caption = 'S&tatus Filter'
           FocusControl = cboStatusFilter
           TabOrder = 1
         end
@@ -173,7 +175,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Settings'
+          Caption = '&Settings'
           ImageIndex = 3
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -189,7 +191,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Push all'
+          Caption = 'Pus&h all'
           ImageIndex = 2
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -205,7 +207,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Pull all'
+          Caption = '&Pull all'
           ImageIndex = 1
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -221,7 +223,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Analyze Repos'
+          Caption = '&Analyze Repos'
           Enabled = False
           TabOrder = 1
           OnClick = btnAnalyzeReposClick
@@ -236,7 +238,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Update Repo list'
+          Caption = '&Update Repo list'
           ImageIndex = 0
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -2149,7 +2151,7 @@ object frmMain: TfrmMain
       Margins.Bottom = 0
       Align = alClient
       AutoSize = False
-      Caption = 'Scanning repositories...'
+      Caption = 'Analyzing repositories'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clBtnText
       Font.Height = -16
@@ -2220,7 +2222,7 @@ object frmMain: TfrmMain
       Margins.Right = 4
       Margins.Bottom = 0
       Align = alRight
-      Caption = 'Show log'
+      Caption = 'Show &log'
       TabOrder = 0
       OnClick = btnShowLogClick
     end
@@ -2251,7 +2253,7 @@ object frmMain: TfrmMain
       Margins.Right = 4
       Margins.Bottom = 0
       Align = alRight
-      Caption = 'Clear fil&ters'
+      Caption = 'Clear f&ilters'
       Hint = 'Clear search and status filters. Open Exclusions to change hidden repositories.'
       ShowHint = True
       TabOrder = 1
@@ -2322,6 +2324,7 @@ object frmMain: TfrmMain
           Width = 96
           Height = 25
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblMaxDepth: TStaticText
           Left = 0
@@ -2329,7 +2332,8 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Max depth'
+          Caption = 'Folde&r depth for Update Repo list'
+          FocusControl = edtMaxDepth
           TabOrder = 1
         end
         object btnBrowseStart: TButton
@@ -2365,6 +2369,7 @@ object frmMain: TfrmMain
           Height = 25
           Anchors = [akLeft, akTop, akRight]
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblThrottle: TStaticText
           Left = 0
@@ -2372,7 +2377,7 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Scan &threads'
+          Caption = 'Anal&ysis threads'
           FocusControl = edtThrottle
           TabOrder = 1
         end
@@ -2399,6 +2404,7 @@ object frmMain: TfrmMain
           Height = 25
           Anchors = [akLeft, akTop, akRight]
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblActionThrottle: TStaticText
           Left = 0
@@ -2406,7 +2412,7 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Pull/Push t&hreads'
+          Caption = 'Pull a&nd Push threads'
           FocusControl = edtActionThrottle
           TabOrder = 1
         end
@@ -2416,7 +2422,7 @@ object frmMain: TfrmMain
         Left = 3
         Top = 216
         Width = 322
-        Height = 60
+        Height = 96
         Margins.Bottom = 8
         Align = alTop
         BevelOuter = bvNone
@@ -2425,7 +2431,7 @@ object frmMain: TfrmMain
         TabOrder = 3
         DesignSize = (
           322
-          60)
+          96)
         object edtCacheTtl: TEdit
           Left = 0
           Top = 24
@@ -2433,6 +2439,7 @@ object frmMain: TfrmMain
           Height = 25
           Anchors = [akLeft, akTop, akRight]
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblCacheTtl: TStaticText
           Left = 0
@@ -2440,8 +2447,19 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Refresh Interval'
+          Caption = 'Fetch inter&val in seconds'
+          FocusControl = edtCacheTtl
           TabOrder = 1
+        end
+        object lblCacheTtlHelp: TStaticText
+          Left = 0
+          Top = 54
+          Width = 322
+          Height = 36
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          Caption = 'Analyze fetches a remote again when its last fetch is older than this. 0 fetches every time.'
+          TabOrder = 2
         end
       end
       object chkDebugLog: TCheckBox
@@ -2452,7 +2470,7 @@ object frmMain: TfrmMain
         Height = 21
         Margins.Bottom = 8
         Align = alTop
-        Caption = 'Debug log'
+        Caption = 'De&bug log'
         TabOrder = 4
       end
       object pnlDebugPathField: TPanel
@@ -2484,7 +2502,8 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Debug log path'
+          Caption = 'Debu&g log path'
+          FocusControl = edtDebugLogPath
           TabOrder = 1
         end
       end

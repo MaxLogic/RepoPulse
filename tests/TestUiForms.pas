@@ -53,6 +53,16 @@ type
       const aHasCounts: Boolean);
     procedure ShowBulkActionSummary(const aCaption, aText: string); override;
     procedure ShowImmediateActionError(const aCaption, aText: string); override;
+    procedure ShowSettingsError(const aText: string); override;
+  public
+    fSettingsErrorCount: Integer;
+    fLastSettingsError: string;
+    function StoredSettingsForTest: TAppSettings;
+    procedure WaitForIdleJobForTest(const aTimeoutMs: Integer);
+    procedure ShowOffscreenForTest;
+    procedure HideAfterTest;
+  private
+    fForegroundBeforeShow: HWND;
   end;
 
   TTestScanPathsDialog = class(TfrmScanPathsDialog)
@@ -290,6 +300,16 @@ type
     procedure InlineActions_RequireFreshStatus(const aMode: Integer);
     [Test]
     procedure Shutdown_FlushesPendingObservation;
+    [Test]
+    procedure Vocabulary_UsesUpdateRepoListAndAnalyzeEverywhere;
+    [Test]
+    procedure Accelerators_AreUniqueAcrossTheMainForm;
+    [Test]
+    procedure Keys_F6CyclesFoldersListAndSearch;
+    [Test]
+    procedure Keys_F5AnalyzesOnceAndLogOmitsMetrics;
+    [Test]
+    procedure Settings_InvalidValueIsReportedAndKeepsStoredSetting;
   end;
 
 implementation
@@ -789,7 +809,7 @@ procedure TUiFormTests.RepositoryPopup_UsesUniqueExplicitAccelerators;
 const
   cCaptions: array[0..13] of string = (
     '&Commit...', '&Fetch', '&Pull', 'P&ush', '&Realign branch to remote main...',
-    'Show last Pull &error...', 'Show last Pus&h error...', 'Show last Sca&n error...', '-',
+    'Show last Pull &error...', 'Show last Pus&h error...', 'Show last A&nalysis error...', '-',
     '&TortoiseGit Commit...', 'TortoiseGit &Sync...', 'TortoiseGit &Log...', '&Analyze this repo', '-');
 var
   g: TGarbos;
@@ -891,7 +911,7 @@ begin
   lEvent.ActionError := 'fixture analysis failure';
   lForm.HandleEventForTest(lEvent);
   lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
-  Assert.Contains(lText, 'Scan failed');
+  Assert.Contains(lText, 'Analysis failed');
   Assert.IsFalse(lText.Contains('Committed, analyzing'), lText);
 end;
 
@@ -2048,11 +2068,11 @@ begin
       lWatch := TStopwatch.StartNew;
       repeat
         lForm.tmrUiTimer(nil);
-        if lForm.btnScan.Enabled and (lForm.btnScan.Caption = 'Update Repo list') then
+        if lForm.btnScan.Enabled and (lForm.btnScan.Caption = '&Update Repo list') then
           Break;
         TThread.Sleep(10);
       until lWatch.ElapsedMilliseconds >= 10000;
-      Assert.AreEqual('Update Repo list', lForm.btnScan.Caption,
+      Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption,
         'Analysis must finish its captured scope: ' + lForm.memLog.Text);
       Assert.IsTrue(lForm.SharedCacheForTest.TryGetStatus(lRoots[0], lStatus));
       Assert.IsFalse(lStatus.ScanFailed, lStatus.ScanError);
@@ -2069,7 +2089,7 @@ begin
       lForm.cboTargetNameChange(nil);
       Assert.IsFalse(TButton(lAnalyze).Enabled, 'Zero visible roots disable analysis');
       TButton(lAnalyze).Click;
-      Assert.AreEqual('Update Repo list', lForm.btnScan.Caption,
+      Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption,
         'Invoking an empty analysis must not start a job');
       SetLength(lObservations, 2);
       for i := 0 to 1 do
@@ -2094,11 +2114,11 @@ begin
       lWatch := TStopwatch.StartNew;
       repeat
         lForm.tmrUiTimer(nil);
-        if lForm.btnScan.Enabled and (lForm.btnScan.Caption = 'Update Repo list') then
+        if lForm.btnScan.Enabled and (lForm.btnScan.Caption = '&Update Repo list') then
           Break;
         TThread.Sleep(10);
       until lWatch.ElapsedMilliseconds >= 10000;
-      Assert.AreEqual('Update Repo list', lForm.btnScan.Caption,
+      Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption,
         'Single-repository analysis must finish: ' + lForm.memLog.Text);
       Assert.IsTrue(lForm.SharedCacheForTest.TryGetStatus(lRoots[2], lStatus),
         'The popup analysis command must analyze the selected repository');
@@ -2182,11 +2202,11 @@ begin
       lWatch := TStopwatch.StartNew;
       repeat
         lForm.tmrUiTimer(nil);
-        if lForm.btnScan.Enabled and (lForm.btnScan.Caption = 'Update Repo list') then
+        if lForm.btnScan.Enabled and (lForm.btnScan.Caption = '&Update Repo list') then
           Break;
         TThread.Sleep(10);
       until lWatch.ElapsedMilliseconds >= 5000;
-      Assert.AreEqual('Update Repo list', lForm.btnScan.Caption,
+      Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption,
         'One-off discovery must finish: ' + lForm.memLog.Text);
       lRules := lForm.FolderPane.Rules;
       Assert.AreEqual(Length(lBeforeRules), Length(lRules));
@@ -2359,8 +2379,8 @@ begin
   lAnalyze := lForm.FindComponent('btnAnalyzeRepos');
   Assert.IsNotNull(lAnalyze, 'Repository analysis needs a separate command from inventory discovery');
   Assert.IsTrue(lAnalyze is TButton, 'The analysis command must use the application button type');
-  Assert.AreEqual('Analyze Repos', TButton(lAnalyze).Caption);
-  Assert.AreEqual('Update Repo list', lForm.btnScan.Caption);
+  Assert.AreEqual('&Analyze Repos', TButton(lAnalyze).Caption);
+  Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption);
   Assert.AreEqual('&Analyze this repo', lForm.miRepoRescan.Caption);
   Assert.IsTrue(Assigned(TButton(lAnalyze).OnClick), 'The separate analysis command must be actionable');
 end;
@@ -2706,7 +2726,7 @@ begin
 
     lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
 
-    Assert.IsTrue(lText.StartsWith('Failed Repo. Pull failed. Push failed. Scan failed. In Repositories'), lText);
+    Assert.IsTrue(lText.StartsWith('Failed Repo. Pull failed. Push failed. Analysis failed. In Repositories'), lText);
     Assert.IsFalse(lText.Contains('Branch:'));
   finally
     lForm.Free;
@@ -3575,7 +3595,7 @@ begin
     lForm.AddStatusForTest(lStatus);
     lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
     Assert.Contains(lText, 'Pull failed');
-    Assert.IsFalse(lText.Contains('Scan failed'));
+    Assert.IsFalse(lText.Contains('Analysis failed'));
     lForm.RepoActionsPopup(nil);
     Assert.IsFalse(TMenuItem(lScanErrorItem).Visible);
     Assert.IsTrue(lForm.miRepoLastPullError.Visible);
@@ -3836,7 +3856,7 @@ begin
     Assert.AreEqual(13, lForm.cboStatusFilter.Items.Count);
     Assert.AreEqual('Needs attention (0)', lForm.cboStatusFilter.Items[0]);
     Assert.AreEqual('Operation failed (0)', lForm.cboStatusFilter.Items[1]);
-    Assert.AreEqual('Scan failed (0)', lForm.cboStatusFilter.Items[2]);
+    Assert.AreEqual('Analysis failed (0)', lForm.cboStatusFilter.Items[2]);
     Assert.AreEqual('Unrelated history (0)', lForm.cboStatusFilter.Items[3]);
     Assert.AreEqual('Safe pull: no local changes and behind (0)', lForm.cboStatusFilter.Items[4]);
     Assert.AreEqual('Behind, not ahead (0)', lForm.cboStatusFilter.Items[5]);
@@ -3876,7 +3896,7 @@ begin
     Assert.IsTrue(lHelpMemo.ReadOnly);
     Assert.Contains(lHelpMemo.Text, 'Needs attention');
     Assert.Contains(lHelpMemo.Text, 'Operation failed');
-    Assert.Contains(lHelpMemo.Text, 'Scan failed');
+    Assert.Contains(lHelpMemo.Text, 'Analysis failed');
     Assert.Contains(lHelpMemo.Text, 'Unrelated history');
     Assert.Contains(lHelpMemo.Text, 'no common ancestor');
     Assert.Contains(lHelpMemo.Text, 'Pull all');
@@ -3924,6 +3944,276 @@ begin
   finally
     lForm.Free;
   end;
+end;
+
+procedure TTestMainForm.ShowSettingsError(const aText: string);
+begin
+  Inc(fSettingsErrorCount);
+  fLastSettingsError := aText;
+end;
+
+function TTestMainForm.StoredSettingsForTest: TAppSettings;
+begin
+  Result := AppSettings;
+end;
+
+procedure TTestMainForm.WaitForIdleJobForTest(const aTimeoutMs: Integer);
+var
+  lWatch: TStopwatch;
+begin
+  lWatch := TStopwatch.StartNew;
+  repeat
+    tmrUiTimer(nil);
+    if btnScan.Enabled and (btnScan.Caption = '&Update Repo list') then
+      Exit;
+    TThread.Sleep(10);
+  until lWatch.ElapsedMilliseconds >= aTimeoutMs;
+  Assert.Fail('The repository job did not finish: ' + memLog.Text);
+end;
+
+procedure TTestMainForm.ShowOffscreenForTest;
+begin
+  // The repository list accepts focus only on a visible form; keep it off screen and brief.
+  fForegroundBeforeShow := GetForegroundWindow;
+  Position := poDesigned;
+  SetBounds(-30000, -30000, Width, Height);
+  Show;
+end;
+
+procedure TTestMainForm.HideAfterTest;
+begin
+  Hide;
+  if (fForegroundBeforeShow <> 0) and IsWindow(fForegroundBeforeShow) then
+    SetForegroundWindow(fForegroundBeforeShow);
+end;
+
+procedure TUiFormTests.Vocabulary_UsesUpdateRepoListAndAnalyzeEverywhere;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lHelp: TfrmStatusFilterHelp;
+  lComponent: TComponent;
+  lTexts: TStringList;
+  lText: string;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  GC(lHelp, TfrmStatusFilterHelp.Create(nil), g);
+  GC(lTexts, TStringList.Create, g);
+  Assert.AreEqual('RepoPulse', lForm.Caption);
+  Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption);
+  Assert.AreEqual('&Analyze Repos', lForm.btnAnalyzeRepos.Caption);
+  Assert.AreEqual('Folde&r depth for Update Repo list', lForm.lblMaxDepth.Caption);
+  Assert.AreEqual('Anal&ysis threads', lForm.lblThrottle.Caption);
+  Assert.AreEqual('Pull a&nd Push threads', lForm.lblActionThrottle.Caption);
+  Assert.AreEqual('Fetch inter&val in seconds', lForm.lblCacheTtl.Caption);
+  Assert.Contains(lForm.lblCacheTtlHelp.Caption, 'last fetch is older than this');
+  Assert.AreSame(lForm.edtMaxDepth, lForm.lblMaxDepth.FocusControl);
+  Assert.AreSame(lForm.edtCacheTtl, lForm.lblCacheTtl.FocusControl);
+  Assert.AreEqual('Analysis failed (0)', lForm.cboStatusFilter.Items[Ord(TRepoFilter.rfScanFailed)]);
+  Assert.AreEqual('Show last A&nalysis error...', lForm.miRepoLastScanError.Caption);
+  for var i := 0 to lForm.ComponentCount - 1 do
+  begin
+    lComponent := lForm.Components[i];
+    if lComponent is TButton then
+      lTexts.Add(TButton(lComponent).Caption + ' ' + TButton(lComponent).Hint)
+    else if lComponent is TStaticText then
+      lTexts.Add(TStaticText(lComponent).Caption)
+    else if lComponent is TCheckBox then
+      lTexts.Add(TCheckBox(lComponent).Caption)
+    else if lComponent is TMenuItem then
+      lTexts.Add(TMenuItem(lComponent).Caption)
+    else if lComponent is TComboBox then
+      lTexts.Add(TComboBox(lComponent).Items.Text + ' ' + TComboBox(lComponent).Hint);
+  end;
+  lTexts.Add(lHelp.memStatusFilterHelp.Text);
+  for lText in lTexts do
+    Assert.IsFalse(lText.ToLower.Contains('scan'), 'User-visible text still says scan: ' + lText);
+end;
+
+procedure TUiFormTests.Accelerators_AreUniqueAcrossTheMainForm;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lSeen: TStringList;
+  lCommands: TArray<TButton>;
+  lLabels: TArray<TStaticText>;
+
+  procedure AddCaption(const aOwnerName, aCaption: string);
+  var
+    lKey: string;
+  begin
+    lKey := GetHotkey(aCaption).ToUpperInvariant;
+    if lKey = '' then
+      Exit;
+    Assert.AreEqual(-1, lSeen.IndexOfName(lKey), Format('Alt+%s is used by %s and %s',
+      [lKey, lSeen.Values[lKey], aOwnerName]));
+    lSeen.Values[lKey] := aOwnerName;
+  end;
+
+  procedure AddControls(const aOwner: TComponent);
+  var
+    lComponent: TComponent;
+  begin
+    for var i := 0 to aOwner.ComponentCount - 1 do
+    begin
+      lComponent := aOwner.Components[i];
+      if lComponent is TButton then
+        AddCaption(lComponent.Name, TButton(lComponent).Caption)
+      else if (lComponent is TStaticText) and (TStaticText(lComponent).FocusControl <> nil) then
+        AddCaption(lComponent.Name, TStaticText(lComponent).Caption)
+      else if lComponent is TCheckBox then
+        AddCaption(lComponent.Name, TCheckBox(lComponent).Caption);
+    end;
+  end;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  GC(lSeen, TStringList.Create, g);
+  AddControls(lForm);
+  AddControls(lForm.FolderPane);
+  // The Update Repo list button reads Cancel while a job runs.
+  AddCaption('btnScan while a job runs', '&Cancel');
+  lCommands := [lForm.btnScan, lForm.btnAnalyzeRepos, lForm.btnPullVisible, lForm.btnPushVisible,
+    lForm.btnSettings, lForm.btnExclusions, lForm.btnClearFilters, lForm.btnShowLog, lForm.btnBrowseStart];
+  for var lButton in lCommands do
+    Assert.AreEqual(1, Length(GetHotkey(lButton.Caption)), lButton.Name + ' needs an Alt accelerator');
+  lLabels := [lForm.lblTargetName, lForm.lblStatusFilter, lForm.lblMaxDepth, lForm.lblThrottle,
+    lForm.lblActionThrottle, lForm.lblCacheTtl, lForm.lblDebugLogPath];
+  for var lLabel in lLabels do
+    Assert.AreEqual(1, Length(GetHotkey(lLabel.Caption)), lLabel.Name + ' needs an Alt accelerator');
+  Assert.AreEqual(1, Length(GetHotkey(lForm.chkDebugLog.Caption)));
+  Assert.AreEqual('T', GetHotkey(lForm.lblStatusFilter.Caption).ToUpperInvariant);
+  Assert.AreEqual('I', GetHotkey(lForm.btnClearFilters.Caption).ToUpperInvariant);
+  Assert.AreEqual('Y', GetHotkey(lForm.lblThrottle.Caption).ToUpperInvariant);
+end;
+
+procedure TUiFormTests.Keys_F6CyclesFoldersListAndSearch;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lKey: Word;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.ShowOffscreenForTest;
+  try
+    lForm.ActiveControl := lForm.RepoTree;
+    lKey := VK_F6;
+    lForm.FormKeyDown(lForm, lKey, []);
+    Assert.AreEqual(0, Integer(lKey), 'F6 is handled by the form');
+    Assert.AreSame(TObject(lForm.cboTargetName), TObject(lForm.ActiveControl), 'F6 from the list goes to Search Filter');
+    lKey := VK_F6;
+    lForm.FormKeyDown(lForm, lKey, [ssShift]);
+    Assert.AreSame(TObject(lForm.RepoTree), TObject(lForm.ActiveControl), 'Shift+F6 goes back to the list');
+    lKey := VK_F6;
+    lForm.FormKeyDown(lForm, lKey, [ssShift]);
+    Assert.AreSame(TObject(lForm.FolderPane.FolderTree), TObject(lForm.ActiveControl));
+    lKey := VK_F6;
+    lForm.FormKeyDown(lForm, lKey, [ssShift]);
+    Assert.AreSame(TObject(lForm.cboTargetName), TObject(lForm.ActiveControl), 'Shift+F6 wraps to Search Filter');
+    lKey := VK_F6;
+    lForm.FormKeyDown(lForm, lKey, []);
+    Assert.AreSame(TObject(lForm.FolderPane.FolderTree), TObject(lForm.ActiveControl), 'F6 wraps to Folders');
+    lKey := VK_F6;
+    lForm.FormKeyDown(lForm, lKey, []);
+    Assert.AreSame(TObject(lForm.RepoTree), TObject(lForm.ActiveControl));
+    // Typing keys pass through to the focused field.
+    lForm.ActiveControl := lForm.cboTargetName;
+    lKey := Ord('A');
+    lForm.FormKeyDown(lForm, lKey, []);
+    Assert.AreEqual(Integer(Ord('A')), Integer(lKey));
+    Assert.AreSame(TObject(lForm.cboTargetName), TObject(lForm.ActiveControl));
+  finally
+    lForm.HideAfterTest;
+  end;
+end;
+
+procedure TUiFormTests.Keys_F5AnalyzesOnceAndLogOmitsMetrics;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lKey: Word;
+  lRoot: string;
+  lStarted: Integer;
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseF5-' + TPath.GetRandomFileName);
+  ForceDirectories(lRoot);
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lForm.FinishStartupForTest;
+    lForm.cboStatusFilter.ItemIndex := Ord(TRepoFilter.rfAll);
+    lForm.cboStatusFilterChange(nil);
+    lForm.AddRepoForTest(TPath.Combine(lRoot, 'missing'));
+    lForm.FocusRootAfterRefreshForTest(TPath.Combine(lRoot, 'missing'));
+    Assert.IsTrue(lForm.btnAnalyzeRepos.Enabled);
+    lKey := VK_F5;
+    lForm.FormKeyDown(lForm, lKey, []);
+    Assert.AreEqual(0, Integer(lKey));
+    Assert.AreEqual('&Cancel', lForm.btnScan.Caption, 'F5 runs Analyze Repos');
+    lKey := VK_F5;
+    lForm.FormKeyDown(lForm, lKey, []);
+    lStarted := 0;
+    for var lLine in lForm.memLog.Lines do
+      if lLine.StartsWith('Analysis started') then
+        Inc(lStarted);
+    Assert.AreEqual(1, lStarted, 'F5 while a job runs must not start another one');
+    lForm.WaitForIdleJobForTest(15000);
+    Assert.Contains(lForm.memLog.Text, 'Analysis completed');
+    Assert.IsFalse(string(lForm.memLog.Text).Contains('UI event metrics'), lForm.memLog.Text);
+    Assert.IsFalse(string(lForm.memLog.Text).Contains('queue peak'), lForm.memLog.Text);
+  finally
+    g.Clear;
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
+end;
+
+procedure TUiFormTests.Settings_InvalidValueIsReportedAndKeepsStoredSetting;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lStoredDepth: Integer;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.FinishStartupForTest;
+  lStoredDepth := lForm.StoredSettingsForTest.MaxDepth;
+  lForm.btnSettings.Click;
+  Assert.IsTrue(lForm.pnlSettingsDrawer.Visible);
+  lForm.edtMaxDepth.Text := 'abc';
+  // Tab from the field: focus has moved on when OnExit runs.
+  lForm.ActiveControl := lForm.edtThrottle;
+  lForm.edtMaxDepth.OnExit(lForm.edtMaxDepth);
+  Assert.AreEqual(1, lForm.fSettingsErrorCount);
+  Assert.AreEqual('Folder depth must be a whole number of 0 or more.', lForm.fLastSettingsError);
+  Assert.AreSame(TObject(lForm.edtMaxDepth), TObject(lForm.ActiveControl), 'Focus returns to the field');
+  Assert.AreEqual(lStoredDepth, lForm.StoredSettingsForTest.MaxDepth, 'The stored setting is unchanged');
+
+  // Closing Settings or starting a job reports the same value and keeps Settings open.
+  lForm.ActiveControl := lForm.btnSettings;
+  lForm.btnSettings.Click;
+  Assert.AreEqual(2, lForm.fSettingsErrorCount);
+  Assert.IsTrue(lForm.pnlSettingsDrawer.Visible);
+  Assert.AreSame(TObject(lForm.edtMaxDepth), TObject(lForm.ActiveControl));
+  lForm.btnScan.Click;
+  Assert.AreEqual(3, lForm.fSettingsErrorCount);
+  Assert.AreEqual('&Update Repo list', lForm.btnScan.Caption, 'No job starts with an invalid value');
+  Assert.AreEqual(lStoredDepth, lForm.StoredSettingsForTest.MaxDepth);
+
+  lForm.edtThrottle.Text := '0';
+  lForm.edtThrottle.OnExit(lForm.edtThrottle);
+  Assert.AreEqual('Analysis threads must be a whole number of 1 or more.', lForm.fLastSettingsError);
+  lForm.edtThrottle.Text := '2';
+  lForm.edtCacheTtl.Text := '-5';
+  lForm.edtCacheTtl.OnExit(lForm.edtCacheTtl);
+  Assert.AreEqual('Fetch interval must be a whole number of 0 or more.', lForm.fLastSettingsError);
+  lForm.edtCacheTtl.Text := '60';
+  lForm.edtMaxDepth.Text := '4';
+  lForm.fSettingsErrorCount := 0;
+  lForm.edtMaxDepth.OnExit(lForm.edtMaxDepth);
+  Assert.AreEqual(0, lForm.fSettingsErrorCount);
+  Assert.AreEqual(4, lForm.StoredSettingsForTest.MaxDepth);
+  lForm.btnSettings.Click;
+  Assert.AreEqual(0, lForm.fSettingsErrorCount);
+  Assert.IsFalse(lForm.pnlSettingsDrawer.Visible, 'Valid values let Settings close');
 end;
 
 initialization
