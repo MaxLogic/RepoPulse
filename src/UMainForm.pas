@@ -181,7 +181,11 @@ type
     fQueue: TUiEventQueue;
     fScanThread: TThread;
     fOperationTerminalReceived: Boolean;
-    fOperationCaption: string;
+    fOperationKind: TRepositoryOperationKind;
+    fJobTotal: Integer;
+    fJobDone: Integer;
+    fJobFailed: Integer;
+    fDiscoveryFound: Integer;
     fCacheLoadThread: TThread;
     fCacheLoading: Boolean;
     fCommitDialogOpen: Boolean;
@@ -246,6 +250,8 @@ type
     procedure StartCacheLoad;
     function BuildObservationText(const aStatus: TRepoStatus): string;
     procedure SetScanningState(const aScanning: Boolean);
+    function BuildOperationProgressText: string;
+    procedure ShowJobProgress(const aText: string);
     procedure SetBulkActionState(const aRunning: Boolean);
     procedure BeginActionBusy;
     procedure EndActionBusy(const aCount: Integer = 1);
@@ -359,7 +365,10 @@ resourcestring
     'Use quotes to keep spaces together: "team tools".'#13#10 +
     'Use * for any text and ? for one character: max* or repo?.';
   rsSearchFilterCountFmt = '%s (%d of %d)';
-  rsBulkProgressFmt = '%s %d of %d repositories...';
+  rsBulkProgressFmt = '%s %d of %d repositories';
+  rsAnalysisProgressFmt = 'Analyzing %d of %d repositories';
+  rsDiscoveryProgressFmt = 'Updating repository list: %d found';
+  rsFailedSuffixFmt = ', %d failed';
   rsBulkFinishedFmt = '%s finished for %d repositories.';
   rsBulkStoppedFmt = '%s stopped after %d of %d repositories.';
   rsBulkFailuresTitleFmt = '%s failures';
@@ -372,8 +381,6 @@ const
   rsTargetName = 'Search &Filter';
   rsScan = '&Update Repo list';
   rsAnalyzeRepos = '&Analyze Repos';
-  rsScanActivity = 'Updating repository list...';
-  rsAnalyzeActivity = 'Analyzing repositories...';
   rsDiscoveryOperation = 'Update Repo list';
   rsAnalysisOperation = 'Analysis';
   rsDiscoveryComplete = 'Repository list updated: %d found, %d visible overall.';
@@ -499,7 +506,7 @@ begin
 
   btnScan.Caption := rsScan;
   btnAnalyzeRepos.Caption := rsAnalyzeRepos;
-  lblScanActivity.Caption := rsScanActivity;
+  lblScanActivity.Caption := '';
   btnSettings.Caption := rsSettings;
   btnShowLog.Caption := rsShowLog;
   btnPullVisible.Caption := rsPullAll;
@@ -585,6 +592,7 @@ begin
   ScanAnimation.Animation.Enabled := False;
   BulkAnimation.Animation.Loop := False;
   BulkAnimation.Animation.Enabled := False;
+  ActivityPanel.Visible := False;
   FreeAndNil(fRedirectMouseWheel);
 
   if fScanThread <> nil then
@@ -1284,7 +1292,7 @@ begin
   BulkAnimation.Visible := False;
   if aScanning then
   begin
-    lblScanActivity.Caption := fOperationCaption;
+    lblScanActivity.Caption := BuildOperationProgressText;
     ScanAnimation.Animation.Loop := True;
     ScanAnimation.Animation.Enabled := True;
     ScanAnimation.Animation.Start;
@@ -1308,6 +1316,24 @@ begin
   end else begin
     UpdateBulkActionButtons;
   end;
+end;
+
+function TfrmMain.BuildOperationProgressText: string;
+begin
+  if fOperationKind = TRepositoryOperationKind.rokDiscovery then
+    Exit(Format(rsDiscoveryProgressFmt, [fDiscoveryFound]));
+  Result := Format(rsAnalysisProgressFmt, [fJobDone, fJobTotal]);
+  if fJobFailed > 0 then
+    Result := Result + Format(rsFailedSuffixFmt, [fJobFailed]);
+end;
+
+procedure TfrmMain.ShowJobProgress(const aText: string);
+begin
+  // Plain text a screen reader reads on demand; unchanged text is not set again.
+  if lblScanActivity.Caption <> aText then
+    lblScanActivity.Caption := aText;
+  if stsMain.SimpleText <> aText then
+    UpdateStatusText(aText);
 end;
 
 procedure TfrmMain.SetBulkActionState(const aRunning: Boolean);
@@ -1714,7 +1740,6 @@ begin
           fBulkActionName := RepoActionName(aEvent.ActionTag);
           fBulkActionTotal := aEvent.ProgressMax;
           SetBulkActionState(True);
-          lblScanActivity.Caption := aEvent.Text;
         end;
         pbProgress.Visible := True;
         if aEvent.ProgressMode = TProgressMode.pmIndeterminate then
@@ -1725,10 +1750,15 @@ begin
           pbProgress.Max := aEvent.ProgressMax;
           pbProgress.Position := aEvent.ProgressValue;
         end;
-        if aEvent.Text <> '' then
-          UpdateStatusText(aEvent.Text)
-        else if aEvent.Generation <> 0 then
-          UpdateStatusText(fOperationCaption)
+        if aEvent.Generation <> 0 then
+        begin
+          // Only analysis reports a determinate start; discovery keeps the marquee.
+          fOperationKind := TRepositoryOperationKind.rokAnalysis;
+          fJobTotal := aEvent.ProgressMax;
+          fJobDone := aEvent.ProgressValue;
+          ShowJobProgress(BuildOperationProgressText);
+        end else if aEvent.Text <> '' then
+          ShowJobProgress(aEvent.Text)
         else
           UpdateStatusText(rsStatusScanning);
       end;
@@ -1736,10 +1766,16 @@ begin
       begin
         if pbProgress.Style = pbstNormal then
           pbProgress.Position := aEvent.ProgressValue;
-        if aEvent.Text <> '' then
+        if aEvent.Generation <> 0 then
         begin
-          lblScanActivity.Caption := aEvent.Text;
-          UpdateStatusText(aEvent.Text);
+          fJobDone := aEvent.ProgressValue;
+          ShowJobProgress(BuildOperationProgressText);
+        end else if aEvent.Text <> '' then
+        begin
+          if fBulkResults.Count > 0 then
+            ShowJobProgress(aEvent.Text + Format(rsFailedSuffixFmt, [fBulkResults.Count]))
+          else
+            ShowJobProgress(aEvent.Text);
         end;
       end;
     TUiEventKind.uekProgressEnd:
@@ -1764,10 +1800,27 @@ begin
         end else if aEvent.Text <> '' then
           UpdateStatusText(aEvent.Text);
       end;
-    TUiEventKind.uekRepoWaiting, TUiEventKind.uekDiscoveryFound:
+    TUiEventKind.uekRepoWaiting:
       AddWaitingRepo(aEvent.RepoRoot);
+    TUiEventKind.uekDiscoveryFound:
+      begin
+        AddWaitingRepo(aEvent.RepoRoot);
+        if (aEvent.Generation <> 0) and (fOperationKind = TRepositoryOperationKind.rokDiscovery) then
+        begin
+          Inc(fDiscoveryFound);
+          ShowJobProgress(BuildOperationProgressText);
+        end;
+      end;
     TUiEventKind.uekRepoResult:
-      AddRepoPanel(aEvent.RepoStatus);
+      begin
+        AddRepoPanel(aEvent.RepoStatus);
+        if (aEvent.Generation <> 0) and (fOperationKind = TRepositoryOperationKind.rokAnalysis) and
+          aEvent.RepoStatus.ScanFailed then
+        begin
+          Inc(fJobFailed);
+          ShowJobProgress(BuildOperationProgressText);
+        end;
+      end;
     TUiEventKind.uekAnalysisFinished:
       HandleRepositoryOperationFinished(aEvent);
     TUiEventKind.uekDiscoveryFinished:
@@ -1984,17 +2037,18 @@ begin
   Inc(fScanGeneration);
   lGeneration := fScanGeneration;
   fOperationTerminalReceived := False;
-  if lRequest.Kind = TRepositoryOperationKind.rokDiscovery then
-    fOperationCaption := rsScanActivity
-  else
-    fOperationCaption := rsAnalyzeActivity;
+  fOperationKind := lRequest.Kind;
+  fJobTotal := Length(lRequest.Analysis.RepoRoots);
+  fJobDone := 0;
+  fJobFailed := 0;
+  fDiscoveryFound := 0;
   fMaxUiBatchMilliseconds := 0;
   fUiMetricsPending := True;
   fQueue.ResetPeakCount;
   lCancelToken := TCancelToken.Create;
   fCancelToken := lCancelToken;
   SetScanningState(True);
-  UpdateStatusText(fOperationCaption);
+  UpdateStatusText(BuildOperationProgressText);
   pbProgress.Visible := True;
   pbProgress.Style := pbstMarquee;
   // The start line belongs in the log only; the status bar keeps the job caption.

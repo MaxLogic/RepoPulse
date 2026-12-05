@@ -248,32 +248,18 @@ object frmMain: TfrmMain
       end
     end
   end
-  object pbProgress: TProgressBar
-    AlignWithMargins = True
-    Left = 12
-    Top = 72
-    Width = 1314
-    Height = 10
-    Margins.Left = 12
-    Margins.Top = 4
-    Margins.Right = 12
-    Margins.Bottom = 0
-    Align = alTop
-    TabOrder = 6
-    Visible = False
-  end
   object ActivityPanel: TPanel
     Left = 0
-    Top = 82
+    Top = 68
     Width = 1338
-    Height = 168
+    Height = 40
     Align = alTop
     BevelOuter = bvNone
     Color = clBtnFace
     Padding.Left = 16
-    Padding.Top = 16
+    Padding.Top = 4
     Padding.Right = 16
-    Padding.Bottom = 16
+    Padding.Bottom = 4
     ParentBackground = False
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clBtnText
@@ -286,12 +272,12 @@ object frmMain: TfrmMain
     object ScanAnimation: TSkAnimatedImage
       AlignWithMargins = True
       Left = 16
-      Top = 16
-      Width = 128
-      Height = 136
+      Top = 4
+      Width = 32
+      Height = 32
       Margins.Left = 0
       Margins.Top = 0
-      Margins.Right = 16
+      Margins.Right = 12
       Margins.Bottom = 0
       Align = alLeft
       Visible = False
@@ -2040,12 +2026,12 @@ object frmMain: TfrmMain
     object BulkAnimation: TSkAnimatedImage
       AlignWithMargins = True
       Left = 16
-      Top = 16
-      Width = 128
-      Height = 136
+      Top = 4
+      Width = 32
+      Height = 32
       Margins.Left = 0
       Margins.Top = 0
-      Margins.Right = 16
+      Margins.Right = 12
       Margins.Bottom = 0
       Align = alLeft
       Visible = False
@@ -2139,14 +2125,28 @@ object frmMain: TfrmMain
         226970223A302C226F70223A33332C227374223A302C22626D223A307D5D2C22
         6D61726B657273223A5B5D7D}
     end
+    object pbProgress: TProgressBar
+      AlignWithMargins = True
+      Left = 1082
+      Top = 15
+      Width = 240
+      Height = 10
+      Margins.Left = 12
+      Margins.Top = 11
+      Margins.Right = 0
+      Margins.Bottom = 11
+      Align = alRight
+      TabOrder = 1
+      Visible = False
+    end
     object lblScanActivity: TStaticText
       AlignWithMargins = True
-      Left = 80
-      Top = 8
-      Width = 1246
-      Height = 56
-      Margins.Left = 12
-      Margins.Top = 0
+      Left = 60
+      Top = 10
+      Width = 1010
+      Height = 24
+      Margins.Left = 0
+      Margins.Top = 6
       Margins.Right = 0
       Margins.Bottom = 0
       Align = alClient
@@ -2154,7 +2154,7 @@ object frmMain: TfrmMain
       Caption = 'Analyzing repositories'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clBtnText
-      Font.Height = -16
+      Font.Height = -14
       Font.Name = 'Segoe UI'
       Font.Style = [fsBold]
       ParentFont = False

@@ -310,6 +310,15 @@ type
     procedure Keys_F5AnalyzesOnceAndLogOmitsMetrics;
     [Test]
     procedure Settings_InvalidValueIsReportedAndKeepsStoredSetting;
+    [Test]
+    procedure ProgressStrip_AnalysisCaptionCountsFinishedAndFailed;
+    [Test]
+    procedure ProgressStrip_BulkCaptionCountsFailures;
+    [TestCase('Completed', 'False')]
+    [TestCase('Cancelled', 'True')]
+    procedure ProgressStrip_DiscoveryCountsFoundAndHides(const aCancel: Boolean);
+    [Test]
+    procedure ProgressStrip_ScalesWithoutClippingAt150Percent;
   end;
 
 implementation
@@ -2431,9 +2440,15 @@ begin
     Assert.IsNotNull(lAnimation);
     Assert.AreEqual('TSkAnimatedImage', lAnimation.ClassName);
     Assert.IsNotNull(lForm.FindComponent('ActivityPanel'));
-    Assert.AreEqual(168, lForm.ActivityPanel.Height);
-    Assert.AreEqual(128, lForm.ScanAnimation.Width);
-    Assert.AreEqual(136, lForm.ScanAnimation.Height);
+    // A slim strip (RP-068): at most 44 px at 96 DPI with a small animation.
+    Assert.IsTrue(lForm.ActivityPanel.Height <= MulDiv(44, lForm.CurrentPPI, 96),
+      IntToStr(lForm.ActivityPanel.Height));
+    Assert.AreEqual(MulDiv(32, lForm.CurrentPPI, 96), lForm.ScanAnimation.Width);
+    Assert.AreEqual(MulDiv(32, lForm.CurrentPPI, 96), lForm.ScanAnimation.Height);
+    Assert.AreSame(TObject(lForm.ActivityPanel), TObject(lForm.pbProgress.Parent),
+      'The progress bar is part of the strip');
+    Assert.AreEqual('TStaticText', lForm.lblScanActivity.ClassName);
+    Assert.IsFalse(lForm.lblScanActivity.TabStop, 'The caption never takes focus by itself');
   finally
     lForm.Free;
   end;
@@ -2441,6 +2456,7 @@ end;
 
 procedure TUiFormTests.BulkActivity_ShowsProgressStatusAndAnimation;
 var
+  lListTop: Integer;
   lAnimation: TControl;
   lEvent: TUiEvent;
   lForm: TTestMainForm;
@@ -2460,15 +2476,20 @@ begin
     lAnimation := TControl(lForm.FindComponent('BulkAnimation'));
     Assert.IsNotNull(lAnimation);
     Assert.AreEqual('TSkAnimatedImage', lAnimation.ClassName);
-    Assert.AreEqual(128, lAnimation.Width);
-    Assert.AreEqual(136, lAnimation.Height);
+    Assert.AreEqual(MulDiv(32, lForm.CurrentPPI, 96), lAnimation.Width);
+    Assert.AreEqual(MulDiv(32, lForm.CurrentPPI, 96), lAnimation.Height);
+    lListTop := lForm.RepoTree.Top;
 
     lEvent := Default(TUiEvent);
     lEvent.Kind := TUiEventKind.uekProgressStart;
     lEvent.ProgressMode := TProgressMode.pmDeterminate;
     lEvent.ProgressMax := 4;
-    lEvent.Text := 'Pulling 0 of 4 repositories...';
+    lEvent.Text := 'Pulling 0 of 4 repositories';
     lForm.HandleEventForTest(lEvent);
+    Assert.IsTrue(lForm.ActivityPanel.Visible);
+    Assert.IsTrue(lForm.RepoTree.Top - lListTop <= lForm.ActivityPanel.Height,
+      'The list moves down by no more than the strip height');
+    Assert.AreEqual(lEvent.Text, string(lForm.lblScanActivity.Caption));
     Assert.IsTrue(lForm.pbProgress.Visible);
     Assert.AreEqual(4, lForm.pbProgress.Max);
     Assert.AreEqual(0, lForm.pbProgress.Position);
@@ -2482,16 +2503,18 @@ begin
 
     lEvent.Kind := TUiEventKind.uekProgressUpdate;
     lEvent.ProgressValue := 3;
-    lEvent.Text := 'Pulling 3 of 4 repositories...';
+    lEvent.Text := 'Pulling 3 of 4 repositories';
     lForm.HandleEventForTest(lEvent);
     Assert.AreEqual(3, lForm.pbProgress.Position);
     Assert.AreEqual(lEvent.Text, lForm.stsMain.SimpleText);
+    Assert.AreEqual(lEvent.Text, string(lForm.lblScanActivity.Caption));
 
     lEvent.Kind := TUiEventKind.uekProgressEnd;
     lEvent.Text := 'Pull finished for 4 repositories.';
     lForm.HandleEventForTest(lEvent);
     Assert.IsFalse(lForm.pbProgress.Visible);
     Assert.IsFalse(lAnimation.Visible);
+    Assert.IsFalse(lForm.ActivityPanel.Visible, 'The strip hides on completion');
     Assert.AreEqual(lEvent.Text, lForm.stsMain.SimpleText);
     Assert.IsTrue(lForm.btnScan.Enabled,
       'Bulk completion must restore discovery once startup and queued work are complete: ' + lForm.memLog.Text);
@@ -4214,6 +4237,155 @@ begin
   lForm.btnSettings.Click;
   Assert.AreEqual(0, lForm.fSettingsErrorCount);
   Assert.IsFalse(lForm.pnlSettingsDrawer.Visible, 'Valid values let Settings close');
+end;
+
+procedure TUiFormTests.ProgressStrip_AnalysisCaptionCountsFinishedAndFailed;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lEvent: TUiEvent;
+  lActive: TWinControl;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lActive := lForm.ActiveControl;
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekProgressStart;
+  lEvent.Generation := 7;
+  lEvent.ProgressMode := TProgressMode.pmDeterminate;
+  lEvent.ProgressMax := 8;
+  lForm.HandleEventForTest(lEvent);
+  Assert.AreEqual('Analyzing 0 of 8 repositories', string(lForm.lblScanActivity.Caption));
+  lEvent.Kind := TUiEventKind.uekProgressUpdate;
+  lEvent.ProgressValue := 3;
+  lForm.HandleEventForTest(lEvent);
+  Assert.AreEqual('Analyzing 3 of 8 repositories', string(lForm.lblScanActivity.Caption));
+  Assert.AreEqual('Analyzing 3 of 8 repositories', lForm.stsMain.SimpleText);
+  Assert.AreEqual(3, lForm.pbProgress.Position);
+  for var i := 1 to 2 do
+  begin
+    lEvent := Default(TUiEvent);
+    lEvent.Kind := TUiEventKind.uekRepoResult;
+    lEvent.Generation := 7;
+    lEvent.RepoStatus.RepoRoot := 'C:\RepoPulseFixture\Failed' + IntToStr(i);
+    lEvent.RepoStatus.ScanFailed := True;
+    lEvent.RepoStatus.HasProblem := True;
+    lForm.HandleEventForTest(lEvent);
+  end;
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekRepoResult;
+  lEvent.Generation := 7;
+  lEvent.RepoStatus.RepoRoot := 'C:\RepoPulseFixture\Fine';
+  lForm.HandleEventForTest(lEvent);
+  Assert.AreEqual('Analyzing 3 of 8 repositories, 2 failed', string(lForm.lblScanActivity.Caption));
+  Assert.AreEqual('Analyzing 3 of 8 repositories, 2 failed', lForm.stsMain.SimpleText);
+  Assert.IsTrue(lActive = lForm.ActiveControl, 'Progress never moves focus');
+end;
+
+procedure TUiFormTests.ProgressStrip_BulkCaptionCountsFailures;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lEvent: TUiEvent;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.FinishStartupForTest;
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekProgressStart;
+  lEvent.ProgressMode := TProgressMode.pmDeterminate;
+  lEvent.ProgressMax := 12;
+  lEvent.Text := 'Pulling 0 of 12 repositories';
+  lForm.HandleEventForTest(lEvent);
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekActionResult;
+  lEvent.RepoRoot := 'C:\RepoPulseFixture\Rejected';
+  lEvent.ActionTag := Ord(TRepoAction.raPull);
+  lEvent.ActionIsBulk := True;
+  lEvent.ActionError := 'fixture failure';
+  lForm.HandleEventForTest(lEvent);
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekProgressUpdate;
+  lEvent.ProgressMax := 12;
+  lEvent.ProgressValue := 4;
+  lEvent.Text := 'Pulling 4 of 12 repositories';
+  lForm.HandleEventForTest(lEvent);
+  Assert.AreEqual('Pulling 4 of 12 repositories, 1 failed', string(lForm.lblScanActivity.Caption));
+  Assert.AreEqual('Pulling 4 of 12 repositories, 1 failed', lForm.stsMain.SimpleText);
+  lEvent.Kind := TUiEventKind.uekProgressEnd;
+  lEvent.Text := 'Pull finished for 12 repositories.';
+  lForm.HandleEventForTest(lEvent);
+  Assert.IsFalse(lForm.ActivityPanel.Visible);
+  Assert.IsFalse(lForm.BulkAnimation.Animation.Enabled, 'The animation stops with the strip');
+  Assert.AreEqual('Pull finished: 1 of 12 repositories failed.', lForm.stsMain.SimpleText);
+end;
+
+procedure TUiFormTests.ProgressStrip_DiscoveryCountsFoundAndHides(const aCancel: Boolean);
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lRoot, lTree: string;
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseStrip-' + TPath.GetRandomFileName);
+  lTree := TPath.Combine(lRoot, 'tree');
+  for var i := 1 to 3 do
+    ForceDirectories(CombinePath([lTree, 'repo' + IntToStr(i), '.git']));
+  if aCancel then
+    for var i := 1 to 400 do
+      ForceDirectories(CombinePath([lTree, 'plain' + IntToStr(i), 'inner']));
+  TTestMainForm.CachePathForTest := TPath.Combine(lRoot, 'cache.json');
+  try
+    GC(lForm, TTestMainForm.Create(nil), g);
+    lForm.FinishStartupForTest;
+    lForm.FolderPane.OnDiscoverHere(lForm.FolderPane, lTree);
+    Assert.IsTrue(lForm.ActivityPanel.Visible, 'The strip shows while the list is updated');
+    Assert.IsTrue(lForm.ScanAnimation.Visible);
+    Assert.IsTrue(lForm.ScanAnimation.Animation.Enabled);
+    Assert.IsTrue(lForm.pbProgress.Style = pbstMarquee, 'The total is unknown during discovery');
+    Assert.AreEqual('Updating repository list: 0 found', string(lForm.lblScanActivity.Caption));
+    Assert.AreEqual('Updating repository list: 0 found', lForm.stsMain.SimpleText);
+    if aCancel then
+      lForm.btnScan.Click;
+    lForm.WaitForIdleJobForTest(15000);
+    Assert.IsFalse(lForm.ActivityPanel.Visible, 'The strip hides when the job ends');
+    Assert.IsFalse(lForm.ScanAnimation.Animation.Enabled, 'The animation stops when the job ends');
+    if aCancel then
+      Assert.AreEqual('Update Repo list cancelled.', lForm.stsMain.SimpleText)
+    else
+    begin
+      Assert.AreEqual('Updating repository list: 3 found', string(lForm.lblScanActivity.Caption));
+      Assert.Contains(lForm.stsMain.SimpleText, 'Repository list updated: 3 found');
+    end;
+  finally
+    g.Clear;
+    TTestMainForm.CachePathForTest := '';
+    TDirectory.Delete(lRoot, True);
+  end;
+end;
+
+procedure TUiFormTests.ProgressStrip_ScalesWithoutClippingAt150Percent;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lBitmap: TBitmap;
+  lText: string;
+  lBasePpi: Integer;
+begin
+  lText := 'Analyzing 312 of 714 repositories, 3 failed';
+  GC(lForm, TTestMainForm.Create(nil), g);
+  GC(lBitmap, TBitmap.Create, g);
+  // ScaleBy applies the same control and font scaling as a move to a 150 percent monitor.
+  lBasePpi := MulDiv(lForm.CurrentPPI, 3, 2);
+  lForm.ScaleBy(3, 2);
+  Assert.IsTrue(lForm.ActivityPanel.Height <= MulDiv(44, lBasePpi, 96),
+    IntToStr(lForm.ActivityPanel.Height));
+  Assert.IsTrue(lForm.ActivityPanel.Height >= MulDiv(40, lBasePpi, 96) - 1, 'The strip scales');
+  lBitmap.Canvas.Font.Assign(lForm.lblScanActivity.Font);
+  lForm.lblScanActivity.Caption := lText;
+  Assert.IsTrue(lBitmap.Canvas.TextHeight(lText) <= lForm.lblScanActivity.Height,
+    Format('Caption clipped: text %d px, label %d px', [lBitmap.Canvas.TextHeight(lText),
+    lForm.lblScanActivity.Height]));
+  Assert.IsTrue(lBitmap.Canvas.TextWidth(lText) <= lForm.lblScanActivity.Width,
+    Format('Caption clipped: text %d px, label %d px', [lBitmap.Canvas.TextWidth(lText),
+    lForm.lblScanActivity.Width]));
 end;
 
 initialization
