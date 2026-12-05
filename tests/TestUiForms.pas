@@ -1000,12 +1000,7 @@ begin
     lForm := TTestMainForm.Create(nil);
     lCreateMilliseconds := lWatch.ElapsedMilliseconds;
     try
-      repeat
-        lForm.tmrUiTimer(nil);
-        if lForm.RepoTree.RootNodeCount = 2 then
-          Break;
-        TThread.Sleep(10);
-      until lWatch.ElapsedMilliseconds > 2000;
+      lForm.FinishStartupForTest;
       Assert.AreEqual(2, Integer(lForm.RepoTree.RootNodeCount), Format(
         'Startup must restore inventory without a scan. Create=%dms total=%dms ready=%s rules=%d included=%s log=%s',
         [lCreateMilliseconds, lWatch.ElapsedMilliseconds, BoolToStr(lForm.btnScan.Enabled, True),
