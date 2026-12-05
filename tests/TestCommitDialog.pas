@@ -3,23 +3,37 @@ unit TestCommitDialog;
 interface
 
 uses
-  System.SysUtils, System.UITypes,
+  System.Classes, System.SyncObjs, System.SysUtils, System.UITypes,
 
-  Winapi.Windows,
+  Winapi.Messages, Winapi.Windows,
 
-  Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls,
+  Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls, Vcl.Forms,
 
   DUnitX.TestFramework,
 
   UCommitDialog, UGitClient;
 
+const
+  cSampleDuringCommit = WM_APP + 81;
+  cSampleTimeoutMs = 15000;
+
 type
   TCommitDialogProbe = class(TfrmCommitDialog)
+  private
+    procedure SampleDuringCommit(var aMessage: TMessage); message cSampleDuringCommit;
   protected
     function CommitPaths(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
       out aError: string): Boolean; override;
+    procedure DoClose(var aAction: TCloseAction); override;
     procedure ShowCommitMessage(const aText: string; aType: TMsgDlgType); override;
   public
+    // Set by CommitPaths once the dialog's own thread has sampled its state.
+    CommitRunning: TEvent;
+    DumpDuringCommit: Boolean;
+    CommitThreadId: Cardinal;
+    SampleError: string;
+    InputPendingAtMessage: Boolean;
+    CloseCount: Integer;
     FakeCommit: Boolean;
     FakeResult: Boolean;
     FakeRaise: Boolean;
@@ -86,21 +100,25 @@ type
     [Test] procedure CommitKeepsFocusOnVisibleCommittingHint;
     [Test] procedure HintShowsWholeTextAtLargerScale;
     [Test] procedure KeyboardCannotReachHiddenListHeader;
+    [Test] procedure SlowCommitAnswersScreenReaderAndIgnoresInput;
+    [Test] procedure SlowSuccessfulCommitClosesOnce;
+    [Test] procedure HintAnnotationFollowsNewHandleAndFocus;
   end;
 
 implementation
 
 uses
-  System.Classes, System.IOUtils, System.Variants,
+  System.Diagnostics, System.IOUtils, System.Variants,
 
-  Winapi.ActiveX, Winapi.CommCtrl, Winapi.Messages, Winapi.OleAcc,
+  Winapi.ActiveX, Winapi.CommCtrl, Winapi.OleAcc, Winapi.WinSpool,
 
-  Vcl.Forms, Vcl.Graphics, Vcl.StdCtrls,
+  Vcl.Graphics, Vcl.Imaging.pngimage, Vcl.StdCtrls,
 
   UModels;
 
 const
   cDumpVariable = 'REPOPULSE_A11Y_DUMP';
+  cRenderFullContent = 2; // PW_RENDERFULLCONTENT
   cRoleList = $21;
   cRoleListItem = $22;
   cRoleCheckButton = $2C;
@@ -113,7 +131,12 @@ const
   cHintStates = cStateFocused or cStateReadOnly or cStateFocusable;
 
 procedure TCommitDialogProbe.ShowCommitMessage(const aText: string; aType: TMsgDlgType);
+var
+  lMsg: TMsg;
 begin
+  // A real message box would receive whatever input is still queued.
+  InputPendingAtMessage := PeekMessage(lMsg, 0, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE) or
+    PeekMessage(lMsg, 0, WM_MOUSEFIRST, WM_MOUSELAST, PM_NOREMOVE);
   Inc(MessageCount);
   MessageText := aText;
   MessageType := aType;
@@ -197,20 +220,18 @@ begin
   Result := lState;
 end;
 
+// Runs on the commit worker thread. The dialog's own thread samples its state: a message sent to the dialog is
+// served while the commit runs, and a worker must not read controls itself.
 function TCommitDialogProbe.CommitPaths(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
   out aError: string): Boolean;
 begin
   Inc(CommitCalls);
-  CommitEnabledDuringCommit := btnCommit.Enabled;
-  CancelEnabledDuringCommit := btnCancel.Enabled;
-  CursorDuringCommit := Screen.Cursor;
-  FocusDuringCommit := GetFocus;
-  HintDuringCommit := lblHint.Caption;
-  HintTabStopDuringCommit := lblHint.TabStop;
-  HintPaintPendingDuringCommit := lblHint.HandleAllocated and GetUpdateRect(lblHint.Handle, nil, False);
-  HintStateDuringCommit := 0;
-  if lblHint.HandleAllocated then
-    HintStateDuringCommit := AccessibleState(AccessibleFor(lblHint), CHILDID_SELF);
+  CommitThreadId := GetCurrentThreadId;
+  // Bounded: a dialog that stopped serving sent messages fails the test instead of blocking the worker for ever.
+  if SendMessageTimeout(WindowHandle, cSampleDuringCommit, 0, 0, SMTO_NORMAL, cSampleTimeoutMs, nil) = 0 then
+    SampleError := 'The dialog did not serve a sent message during the commit';
+  if CommitRunning <> nil then
+    CommitRunning.SetEvent;
   if FakeRaise then
     raise EInOutError.Create('commit raised');
   if not FakeCommit then
@@ -361,6 +382,204 @@ begin
     TFile.AppendAllText(lPath, lLines.Text, TEncoding.UTF8);
   finally
     lLines.Free;
+  end;
+end;
+
+procedure TCommitDialogProbe.SampleDuringCommit(var aMessage: TMessage);
+begin
+  try
+    CommitEnabledDuringCommit := btnCommit.Enabled;
+    CancelEnabledDuringCommit := btnCancel.Enabled;
+    CursorDuringCommit := Screen.Cursor;
+    FocusDuringCommit := GetFocus;
+    HintDuringCommit := lblHint.Caption;
+    HintTabStopDuringCommit := lblHint.TabStop;
+    HintPaintPendingDuringCommit := lblHint.HandleAllocated and GetUpdateRect(lblHint.Handle, nil, False);
+    HintStateDuringCommit := 0;
+    if lblHint.HandleAllocated then
+      HintStateDuringCommit := AccessibleState(AccessibleFor(lblHint), CHILDID_SELF);
+    if DumpDuringCommit then
+      DumpAccessibility('While a slow pre-commit hook runs (sampled on the dialog''s thread)', Self);
+  except
+    // An exception must not escape a window procedure; the test reports it.
+    on E: Exception do
+      SampleError := E.ClassName + ': ' + E.Message;
+  end;
+end;
+
+procedure TCommitDialogProbe.DoClose(var aAction: TCloseAction);
+begin
+  Inc(CloseCount);
+  inherited;
+end;
+
+type
+  TFocusQuery = record
+    Focus: HWND;
+    Answered: Boolean;
+    Name: string;
+    State: Integer;
+    ElapsedMs: Int64;
+  end;
+
+// Asks for the focused control of a thread the way a screen reader does after a focus event.
+function QueryFocusedControl(aThreadId: Cardinal): TFocusQuery;
+var
+  lInfo: TGUIThreadInfo;
+  lAccessible: IAccessible;
+  lName: WideString;
+  lState: OleVariant;
+  lWatch: TStopwatch;
+begin
+  Result := Default(TFocusQuery);
+  lWatch := TStopwatch.StartNew;
+  lInfo := Default(TGUIThreadInfo);
+  lInfo.cbSize := SizeOf(lInfo);
+  if GetGUIThreadInfo(aThreadId, lInfo) then
+  begin
+    Result.Focus := lInfo.hwndFocus;
+    if AccessibleObjectFromWindow(lInfo.hwndFocus, DWORD(OBJID_CLIENT), IID_IAccessible, lAccessible) = S_OK then
+    begin
+      Result.Answered := True;
+      if lAccessible.Get_accName(CHILDID_SELF, lName) = S_OK then
+        Result.Name := lName;
+      if lAccessible.Get_accState(CHILDID_SELF, lState) = S_OK then
+        Result.State := lState;
+    end;
+  end;
+  Result.ElapsedMs := lWatch.ElapsedMilliseconds;
+end;
+
+function QueryText(const aTitle: string; const aQuery: TFocusQuery): string;
+begin
+  Result := Format('%s: answered=%s name="%s" state=0x%x after %d ms', [aTitle,
+    BoolToStr(aQuery.Answered, True), aQuery.Name, aQuery.State, aQuery.ElapsedMs]);
+end;
+
+procedure AppendDump(const aLines: string);
+var
+  lPath: string;
+begin
+  lPath := GetEnvironmentVariable(cDumpVariable);
+  if lPath <> '' then
+    TFile.AppendAllText(lPath, aLines + sLineBreak, TEncoding.UTF8);
+end;
+
+// REPOPULSE_A11Y_PROBE may name a console program that queries the focused control from another process.
+procedure RunProbeProcess(aFocus: HWND);
+var
+  lProbe, lCommand: string;
+  lStartup: TStartupInfo;
+  lProcess: TProcessInformation;
+begin
+  lProbe := GetEnvironmentVariable('REPOPULSE_A11Y_PROBE');
+  if (lProbe = '') or (GetEnvironmentVariable(cDumpVariable) = '') then
+    Exit;
+  lCommand := Format('"%s" %d "%s"', [lProbe, aFocus, GetEnvironmentVariable(cDumpVariable)]);
+  UniqueString(lCommand);
+  lStartup := Default(TStartupInfo);
+  lStartup.cb := SizeOf(lStartup);
+  if not CreateProcess(nil, PChar(lCommand), nil, nil, False, CREATE_NO_WINDOW, nil, nil, lStartup, lProcess) then
+    Exit;
+  WaitForSingleObject(lProcess.hProcess, 15000);
+  CloseHandle(lProcess.hThread);
+  CloseHandle(lProcess.hProcess);
+end;
+
+// REPOPULSE_SHOT_DIR may name a folder for a picture of the dialog; PrintWindow is a sent WM_PRINT.
+function CaptureWindow(aWindow: HWND): HBITMAP;
+var
+  lRect: TRect;
+  lScreen, lContext: HDC;
+  lPrevious: HGDIOBJ;
+begin
+  Result := 0;
+  if (GetEnvironmentVariable('REPOPULSE_SHOT_DIR') = '') or not GetWindowRect(aWindow, lRect) then
+    Exit;
+  lScreen := GetDC(0);
+  lContext := CreateCompatibleDC(lScreen);
+  try
+    Result := CreateCompatibleBitmap(lScreen, lRect.Width, lRect.Height);
+    lPrevious := SelectObject(lContext, Result);
+    PrintWindow(aWindow, lContext, cRenderFullContent);
+    SelectObject(lContext, lPrevious);
+  finally
+    DeleteDC(lContext);
+    ReleaseDC(0, lScreen);
+  end;
+end;
+
+procedure SaveCapture(aBitmap: HBITMAP; const aName: string);
+var
+  lBitmap: TBitmap;
+  lPng: TPngImage;
+begin
+  if aBitmap = 0 then
+    Exit;
+  lBitmap := TBitmap.Create;
+  lPng := TPngImage.Create;
+  try
+    lBitmap.Handle := aBitmap;
+    lPng.Assign(lBitmap);
+    lPng.SaveToFile(TPath.Combine(GetEnvironmentVariable('REPOPULSE_SHOT_DIR'), aName));
+  finally
+    lPng.Free;
+    lBitmap.Free;
+  end;
+end;
+
+function OpenThread(aAccess: DWORD; aInherit: BOOL; aThreadId: DWORD): THandle; stdcall;
+  external kernel32 name 'OpenThread';
+
+// Waits for a helper thread without letting a quit message reach the application.
+procedure JoinHelper(aThread: TThread);
+var
+  lHandle: THandle;
+  lMsg: TMsg;
+  lWatch: TStopwatch;
+begin
+  lWatch := TStopwatch.StartNew;
+  lHandle := aThread.Handle;
+  while MsgWaitForMultipleObjects(1, lHandle, False, 100, QS_ALLINPUT) <> WAIT_OBJECT_0 do
+  begin
+    Assert.IsTrue(lWatch.ElapsedMilliseconds < 60000, 'The helper thread did not end');
+    while PeekMessage(lMsg, 0, 0, 0, PM_REMOVE) do
+      if lMsg.message <> WM_QUIT then
+      begin
+        TranslateMessage(lMsg);
+        DispatchMessage(lMsg);
+      end;
+  end;
+  aThread.WaitFor;
+end;
+
+function ThreadHasEnded(aThreadId: Cardinal): Boolean;
+var
+  lThread: THandle;
+begin
+  lThread := OpenThread(SYNCHRONIZE, False, aThreadId);
+  if lThread = 0 then
+    Exit(True);
+  try
+    Result := WaitForSingleObject(lThread, 0) = WAIT_OBJECT_0;
+  finally
+    CloseHandle(lThread);
+  end;
+end;
+
+procedure PostKeyTo(aWindow: HWND; aKey: Word; aAlt: Boolean = False);
+var
+  lKeyData: LPARAM;
+begin
+  lKeyData := LPARAM(MapVirtualKey(aKey, 0) shl 16) or 1;
+  if aAlt then
+  begin
+    PostMessage(aWindow, WM_SYSKEYDOWN, aKey, lKeyData or $20000000);
+    PostMessage(aWindow, WM_SYSKEYUP, aKey, lKeyData or LPARAM($E0000000));
+  end else
+  begin
+    PostMessage(aWindow, WM_KEYDOWN, aKey, lKeyData);
+    PostMessage(aWindow, WM_KEYUP, aKey, lKeyData or LPARAM($C0000000));
   end;
 end;
 
@@ -813,6 +1032,7 @@ begin
     Assert.AreEqual(1, lDialog.MessageCount, 'A clean success shows no message');
     Assert.AreEqual(Integer(mrOk), Integer(lDialog.ModalResult));
 
+    // The commit runs on a worker thread; an exception there is reported like a failed commit.
     Prepare(False, True);
     lRaised := False;
     try
@@ -821,9 +1041,14 @@ begin
       on EInOutError do
         lRaised := True;
     end;
-    Assert.IsTrue(lRaised);
+    Assert.IsFalse(lRaised, 'The exception is reported in the dialog, not raised');
     CheckBusyThenRestored;
+    Assert.AreEqual(2, lDialog.MessageCount);
+    Assert.AreEqual(Integer(mtError), Integer(lDialog.MessageType));
+    Assert.AreEqual('commit raised', lDialog.MessageText);
+    Assert.AreEqual(Integer(mrNone), Integer(lDialog.ModalResult));
     Assert.AreEqual(3, lDialog.CommitCalls);
+    Assert.AreEqual('', lDialog.SampleError);
   finally
     lDialog.Free;
     Screen.Cursor := crDefault;
@@ -1014,6 +1239,7 @@ var
     Assert.IsFalse(lDialog.CancelEnabledDuringCommit);
     Assert.AreEqual('', lDialog.lblHint.Caption);
     Assert.IsFalse(lDialog.lblHint.TabStop);
+    Assert.AreEqual('', lDialog.SampleError);
   end;
 
 begin
@@ -1032,6 +1258,8 @@ begin
     Assert.IsTrue(GetFocus = lDialog.memMessage.Handle, 'After an exception focus returns to the message');
     CommitFrom(lDialog.btnCancel, True, False);
     Assert.AreEqual(Integer(mrOk), Integer(lDialog.ModalResult));
+    // The dialog closes after a success; focus stays put instead of announcing a button that disappears.
+    Assert.IsTrue(GetFocus = lDialog.lblHint.Handle, 'After a success focus is not moved back to Cancel');
   finally
     lDialog.Free;
     Screen.Cursor := crDefault;
@@ -1159,6 +1387,256 @@ begin
     Assert.AreEqual(High(cKeys) + 2, lChecked);
   finally
     lDriver.Free;
+  end;
+end;
+
+procedure TCommitDialogTests.SlowCommitAnswersScreenReaderAndIgnoresInput;
+var
+  lOwner: TForm;
+  lDialog: TCommitDialogProbe;
+  lRunning: TEvent;
+  lHelper: TThread;
+  lDuring, lAfterInput: TFocusQuery;
+  lDialogWindow, lCommitWindow, lCancelWindow, lListWindow, lMessageWindow, lOwnerWindow: HWND;
+  lCommitEnabled, lCancelEnabled, lListEnabled, lMessageEnabled: Boolean;
+  lVisibleDuring, lVisibleAfterInput, lQuitKept: Boolean;
+  lShot: HBITMAP;
+  lError, lHead: string;
+  lMsg: TMsg;
+  lWatch: TStopwatch;
+  i: Integer;
+begin
+  TDirectory.CreateDirectory(TPath.Combine(fRoot, '.git\slow-hooks'));
+  WriteFile('.git\slow-hooks\pre-commit',
+    '#!/bin/sh'#10'sleep 5'#10'echo "slow hook rejected this commit" >&2'#10'exit 1'#10);
+  Git(['config', 'core.hooksPath', '.git/slow-hooks']);
+  lHead := Git(['rev-parse', 'HEAD']);
+  lShot := 0;
+  lHelper := nil;
+  lRunning := TEvent.Create(nil, True, False, '');
+  lOwner := TForm.CreateNew(nil);
+  try
+    lDialog := TCommitDialogProbe.Create(lOwner);
+    lDialog.CommitRunning := lRunning;
+    lDialog.DumpDuringCommit := True;
+    Assert.IsTrue(lDialog.LoadRepository(fGit, fRoot, lError), lError);
+    lDialog.lstFiles.Items[1].Checked := True;
+    lDialog.memMessage.Text := 'Rejected slowly';
+    lDialog.Show;
+    lDialog.ActiveControl := lDialog.btnCommit;
+    lDialogWindow := lDialog.Handle;
+    lCommitWindow := lDialog.btnCommit.Handle;
+    lCancelWindow := lDialog.btnCancel.Handle;
+    lListWindow := lDialog.lstFiles.Handle;
+    lMessageWindow := lDialog.memMessage.Handle;
+    lOwnerWindow := lOwner.Handle;
+    // A screen reader asks from another thread; this one has its own COM apartment and no message loop.
+    lHelper := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        CoInitializeEx(nil, COINIT_MULTITHREADED);
+        try
+          if lRunning.WaitFor(30000) <> wrSignaled then
+            Exit;
+          // Well inside the hook's five seconds.
+          Sleep(1000);
+          lDuring := QueryFocusedControl(MainThreadID);
+          lVisibleDuring := IsWindowVisible(lDialogWindow);
+          lCommitEnabled := IsWindowEnabled(lCommitWindow);
+          lCancelEnabled := IsWindowEnabled(lCancelWindow);
+          lListEnabled := IsWindowEnabled(lListWindow);
+          lMessageEnabled := IsWindowEnabled(lMessageWindow);
+          lShot := CaptureWindow(lDialogWindow);
+          RunProbeProcess(lDuring.Focus);
+          // Enter twice, Escape, Space, Alt+F4 and a click on Cancel, then close requests that are served at once.
+          PostKeyTo(lDuring.Focus, VK_RETURN);
+          PostKeyTo(lDuring.Focus, VK_RETURN);
+          PostKeyTo(lDuring.Focus, VK_ESCAPE);
+          PostKeyTo(lDuring.Focus, VK_SPACE);
+          PostKeyTo(lDuring.Focus, VK_F4, True);
+          PostMessage(lCancelWindow, WM_LBUTTONDOWN, MK_LBUTTON, MakeLParam(4, 4));
+          PostMessage(lCancelWindow, WM_LBUTTONUP, 0, MakeLParam(4, 4));
+          SendMessage(lDialogWindow, WM_SYSCOMMAND, SC_CLOSE, 0);
+          SendMessage(lDialogWindow, WM_CLOSE, 0, 0);
+          // Posted close requests are not served during the commit and must not act once it has failed either.
+          PostMessage(lDialogWindow, WM_SYSCOMMAND, SC_CLOSE, 0);
+          PostMessage(lDialogWindow, WM_CLOSE, 0, 0);
+          lAfterInput := QueryFocusedControl(MainThreadID);
+          lVisibleAfterInput := IsWindowVisible(lDialogWindow);
+          // The owner form and the application are asked to close while the commit runs.
+          SendMessage(lOwnerWindow, WM_CLOSE, 0, 0);
+          PostThreadMessage(MainThreadID, WM_QUIT, 7, 0);
+        finally
+          CoUninitialize;
+        end;
+      end);
+    lHelper.FreeOnTerminate := False;
+    lHelper.Start;
+
+    lWatch := TStopwatch.StartNew;
+    lDialog.btnCommit.Click;
+    lWatch.Stop;
+    // Take the quit request before anything could hand it to the application.
+    lQuitKept := PeekMessage(lMsg, 0, WM_QUIT, WM_QUIT, PM_REMOVE) and (lMsg.wParam = 7);
+    JoinHelper(lHelper);
+
+    AppendDump(QueryText('Focused control queried from a second thread during the commit', lDuring));
+    AppendDump(QueryText('The same query after keys, a click and close requests', lAfterInput));
+    AppendDump(Format('Commit with a 5 s pre-commit hook took %d ms', [lWatch.ElapsedMilliseconds]) + sLineBreak);
+    SaveCapture(lShot, 'commit-running.png');
+    lShot := 0;
+
+    Assert.AreEqual('', lDialog.SampleError);
+    Assert.IsTrue(lDialog.CommitThreadId <> MainThreadID, 'The commit runs on a worker thread');
+    Assert.IsTrue(lDuring.Answered, QueryText('during the commit', lDuring));
+    Assert.IsTrue(lDuring.ElapsedMs < 1000, QueryText('during the commit', lDuring));
+    Assert.IsTrue(lDuring.Focus = lDialog.lblHint.Handle, 'The hint has focus during the commit');
+    Assert.AreEqual('Committing...', lDuring.Name);
+    Assert.AreEqual(cHintStates, lDuring.State and cHintStates);
+    Assert.IsTrue(lVisibleDuring, 'The dialog stays open');
+    Assert.IsFalse(lCommitEnabled, 'Commit is disabled');
+    Assert.IsFalse(lCancelEnabled, 'Cancel is disabled');
+    Assert.IsFalse(lListEnabled, 'The file list is disabled');
+    Assert.IsFalse(lMessageEnabled, 'The message field is disabled');
+    Assert.IsTrue(lAfterInput.ElapsedMs < 1000, QueryText('after input', lAfterInput));
+    Assert.AreEqual('Committing...', lAfterInput.Name);
+    Assert.IsTrue(lVisibleAfterInput, 'Keys, a click and close requests do not close the dialog during the commit');
+    Assert.IsTrue(lWatch.ElapsedMilliseconds >= 4000, 'precondition: the hook ran while the queries were made');
+    Assert.IsTrue(lQuitKept, 'A quit request made during the commit reaches the application afterwards');
+
+    Assert.AreEqual(1, lDialog.CommitCalls, 'Enter during the commit does not start another one');
+    Assert.AreEqual(1, lDialog.MessageCount);
+    Assert.AreEqual(Integer(mtError), Integer(lDialog.MessageType));
+    Assert.Contains(lDialog.MessageText, 'slow hook rejected this commit');
+    Assert.IsFalse(lDialog.InputPendingAtMessage, 'Keys typed during the commit cannot dismiss the error message');
+    Assert.AreEqual(0, lDialog.CloseCount);
+    // Nothing typed during the commit acts later either.
+    for i := 1 to 5 do
+      Application.ProcessMessages;
+    Assert.AreEqual(1, lDialog.MessageCount);
+    Assert.AreEqual(0, lDialog.CloseCount, 'A close posted during the commit does not close the dialog afterwards');
+    Assert.AreEqual(Integer(mrNone), Integer(lDialog.ModalResult));
+    Assert.IsTrue(lDialog.Visible);
+    Assert.IsTrue(lDialog.btnCommit.Enabled);
+    Assert.IsTrue(lDialog.btnCancel.Enabled);
+    Assert.IsTrue(lDialog.lstFiles.Enabled and lDialog.memMessage.Enabled and lDialog.edtRepository.Enabled);
+    Assert.IsTrue(GetFocus = lDialog.btnCommit.Handle, 'Focus returns to Commit after the failure');
+    Assert.IsTrue(ThreadHasEnded(lDialog.CommitThreadId), 'The worker ended before the commit returned');
+  finally
+    if lShot <> 0 then
+      DeleteObject(lShot);
+    lHelper.Free;
+    // Frees the dialog as well.
+    lOwner.Free;
+    lRunning.Free;
+  end;
+  Assert.AreEqual(lHead, Git(['rev-parse', 'HEAD']));
+end;
+
+procedure TCommitDialogTests.SlowSuccessfulCommitClosesOnce;
+var
+  lDialog: TCommitDialogProbe;
+  lDriver: TModalDriver;
+  lRunning: TEvent;
+  lHelper: TThread;
+  lDuring: TFocusQuery;
+  lDialogWindow: HWND;
+  lError, lHead: string;
+  lResult: Integer;
+  lMsg: TMsg;
+begin
+  TDirectory.CreateDirectory(TPath.Combine(fRoot, '.git\slow-hooks'));
+  WriteFile('.git\slow-hooks\pre-commit', '#!/bin/sh'#10'sleep 3'#10'exit 0'#10);
+  Git(['config', 'core.hooksPath', '.git/slow-hooks']);
+  lHead := Git(['rev-parse', 'HEAD']);
+  lDialogWindow := 0;
+  lRunning := TEvent.Create(nil, True, False, '');
+  lDialog := TCommitDialogProbe.Create(nil);
+  lDriver := nil;
+  lHelper := nil;
+  try
+    lDialog.CommitRunning := lRunning;
+    Assert.IsTrue(lDialog.LoadRepository(fGit, fRoot, lError), lError);
+    lDialog.memMessage.Text := 'Committed slowly';
+    lHelper := TThread.CreateAnonymousThread(
+      procedure
+      begin
+        CoInitializeEx(nil, COINIT_MULTITHREADED);
+        try
+          if lRunning.WaitFor(30000) <> wrSignaled then
+            Exit;
+          Sleep(500);
+          lDuring := QueryFocusedControl(MainThreadID);
+          PostKeyTo(lDuring.Focus, VK_RETURN);
+          PostKeyTo(lDuring.Focus, VK_RETURN);
+          PostKeyTo(lDuring.Focus, VK_ESCAPE);
+          SendMessage(lDialogWindow, WM_CLOSE, 0, 0);
+        finally
+          CoUninitialize;
+        end;
+      end);
+    lHelper.FreeOnTerminate := False;
+    lHelper.Start;
+    lDriver := TModalDriver.Create(
+      procedure(aDialog: TfrmCommitDialog; aTick: Integer)
+      begin
+        if aTick = 1 then
+        begin
+          lDialogWindow := aDialog.Handle;
+          aDialog.btnCommit.Click;
+        end;
+      end);
+    lResult := lDialog.ShowModal;
+    JoinHelper(lHelper);
+    Assert.AreEqual('', lDriver.Failure);
+    Assert.AreEqual('', lDialog.SampleError);
+    Assert.AreEqual(Integer(mrOk), lResult);
+    Assert.AreEqual(1, lDialog.CommitCalls);
+    Assert.AreEqual(1, lDialog.CloseCount, 'The dialog closes once');
+    Assert.AreEqual(0, lDialog.MessageCount, 'A clean success shows no message');
+    Assert.AreEqual('Committing...', lDuring.Name);
+    Assert.IsFalse(PeekMessage(lMsg, 0, WM_KEYFIRST, WM_KEYLAST, PM_NOREMOVE),
+      'Keys typed during the commit do not reach what comes after the dialog');
+    Assert.IsTrue(ThreadHasEnded(lDialog.CommitThreadId));
+  finally
+    lHelper.Free;
+    lDriver.Free;
+    lDialog.Free;
+    lRunning.Free;
+  end;
+  Assert.AreNotEqual(lHead, Git(['rev-parse', 'HEAD']));
+end;
+
+procedure TCommitDialogTests.HintAnnotationFollowsNewHandleAndFocus;
+var
+  lDialog: TfrmCommitDialog;
+  lError: string;
+  lOldHandle: HWND;
+begin
+  lDialog := TfrmCommitDialog.Create(nil);
+  try
+    Assert.IsTrue(lDialog.LoadRepository(fGit, fRoot, lError), lError);
+    lDialog.Show;
+    Assert.AreEqual('Enter a commit message.', lDialog.lblHint.Caption);
+    lDialog.ActiveControl := lDialog.lblHint;
+    Assert.IsTrue(GetFocus = lDialog.lblHint.Handle, 'precondition: the hint has focus');
+    Assert.AreEqual(cHintStates, AccessibleState(AccessibleFor(lDialog.lblHint), CHILDID_SELF) and cHintStates);
+
+    lOldHandle := lDialog.lblHint.Handle;
+    lDialog.lblHint.Perform(CM_RECREATEWND, 0, 0);
+    Assert.IsTrue(lDialog.lblHint.HandleAllocated and (lDialog.lblHint.Handle <> lOldHandle),
+      'precondition: the hint has a new window');
+    Assert.IsTrue(GetFocus = lDialog.lblHint.Handle, 'precondition: the new window has focus');
+    Assert.AreEqual(cHintStates, AccessibleState(AccessibleFor(lDialog.lblHint), CHILDID_SELF) and cHintStates,
+      'The new window is annotated as focused');
+
+    lDialog.ActiveControl := lDialog.memMessage;
+    Assert.IsTrue(GetFocus = lDialog.memMessage.Handle, 'precondition: the message field has focus');
+    Assert.AreEqual(cStateReadOnly or cStateFocusable,
+      AccessibleState(AccessibleFor(lDialog.lblHint), CHILDID_SELF) and cHintStates,
+      'The focused state is gone once the hint loses focus');
+  finally
+    lDialog.Free;
   end;
 end;
 
