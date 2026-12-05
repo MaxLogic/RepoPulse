@@ -5,6 +5,8 @@ interface
 uses
   System.SysUtils, System.UITypes,
 
+  Winapi.Windows,
+
   Vcl.Controls, Vcl.Dialogs, Vcl.ExtCtrls,
 
   DUnitX.TestFramework,
@@ -32,6 +34,11 @@ type
     CommitEnabledAtMessage: Boolean;
     CancelEnabledAtMessage: Boolean;
     CursorAtMessage: TCursor;
+    FocusDuringCommit: HWND;
+    HintDuringCommit: string;
+    HintTabStopDuringCommit: Boolean;
+    HintPaintPendingDuringCommit: Boolean;
+    HintStateDuringCommit: Integer;
   end;
 
   TModalStep = reference to procedure(aDialog: TfrmCommitDialog; aTick: Integer);
@@ -75,6 +82,10 @@ type
     [Test] procedure CommitIsBusyAndRestoredWhateverTheResult;
     [Test] procedure WarningAfterCommitIsShownBeforeClosing;
     [Test] procedure ButtonsAreSystemDrawn;
+    [Test] procedure TabReachesHintOnlyWhileItHasText;
+    [Test] procedure CommitKeepsFocusOnVisibleCommittingHint;
+    [Test] procedure HintShowsWholeTextAtLargerScale;
+    [Test] procedure KeyboardCannotReachHiddenListHeader;
   end;
 
 implementation
@@ -82,9 +93,9 @@ implementation
 uses
   System.Classes, System.IOUtils, System.Variants,
 
-  Winapi.ActiveX, Winapi.Messages, Winapi.OleAcc, Winapi.Windows,
+  Winapi.ActiveX, Winapi.CommCtrl, Winapi.Messages, Winapi.OleAcc,
 
-  Vcl.Forms, Vcl.StdCtrls,
+  Vcl.Forms, Vcl.Graphics, Vcl.StdCtrls,
 
   UModels;
 
@@ -93,27 +104,13 @@ const
   cRoleList = $21;
   cRoleListItem = $22;
   cRoleCheckButton = $2C;
+  cRoleStaticText = $29;
   cStateSelected = $2;
   cStateFocused = $4;
   cStateChecked = $10;
-
-function TCommitDialogProbe.CommitPaths(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
-  out aError: string): Boolean;
-begin
-  Inc(CommitCalls);
-  CommitEnabledDuringCommit := btnCommit.Enabled;
-  CancelEnabledDuringCommit := btnCancel.Enabled;
-  CursorDuringCommit := Screen.Cursor;
-  if FakeRaise then
-    raise EInOutError.Create('commit raised');
-  if not FakeCommit then
-    Exit(inherited CommitPaths(aRepoRoot, aMessage, aPaths, aError));
-  Result := FakeResult;
-  if Result then
-    aError := ''
-  else
-    aError := 'commit failed';
-end;
+  cStateReadOnly = $40;
+  cStateFocusable = $100000;
+  cHintStates = cStateFocused or cStateReadOnly or cStateFocusable;
 
 procedure TCommitDialogProbe.ShowCommitMessage(const aText: string; aType: TMsgDlgType);
 begin
@@ -200,6 +197,31 @@ begin
   Result := lState;
 end;
 
+function TCommitDialogProbe.CommitPaths(const aRepoRoot, aMessage: string; const aPaths: TArray<string>;
+  out aError: string): Boolean;
+begin
+  Inc(CommitCalls);
+  CommitEnabledDuringCommit := btnCommit.Enabled;
+  CancelEnabledDuringCommit := btnCancel.Enabled;
+  CursorDuringCommit := Screen.Cursor;
+  FocusDuringCommit := GetFocus;
+  HintDuringCommit := lblHint.Caption;
+  HintTabStopDuringCommit := lblHint.TabStop;
+  HintPaintPendingDuringCommit := lblHint.HandleAllocated and GetUpdateRect(lblHint.Handle, nil, False);
+  HintStateDuringCommit := 0;
+  if lblHint.HandleAllocated then
+    HintStateDuringCommit := AccessibleState(AccessibleFor(lblHint), CHILDID_SELF);
+  if FakeRaise then
+    raise EInOutError.Create('commit raised');
+  if not FakeCommit then
+    Exit(inherited CommitPaths(aRepoRoot, aMessage, aPaths, aError));
+  Result := FakeResult;
+  if Result then
+    aError := ''
+  else
+    aError := 'commit failed';
+end;
+
 function RoleText(aRole: Integer): string;
 begin
   case aRole of
@@ -265,6 +287,76 @@ begin
     lLines.Add(Format('lstFiles accessible child count: %d (files: %d)', [lCount, aDialog.lstFiles.Items.Count]));
     for i := 1 to aDialog.lstFiles.Items.Count do
       lLines.Add(AccessibleLine(Format('lstFiles item %d', [i]), lList, i));
+    lLines.Add('');
+    TFile.AppendAllText(lPath, lLines.Text, TEncoding.UTF8);
+  finally
+    lLines.Free;
+  end;
+end;
+
+procedure DumpTabOrder(const aTitle: string; aDialog: TfrmCommitDialog);
+var
+  lPath: string;
+  lLine: string;
+  lList: TList;
+  i: Integer;
+begin
+  lPath := GetEnvironmentVariable(cDumpVariable);
+  if lPath = '' then
+    Exit;
+  lList := TList.Create;
+  try
+    aDialog.GetTabOrderList(lList);
+    lLine := '';
+    for i := 0 to lList.Count - 1 do
+      if TWinControl(lList[i]).TabStop and TWinControl(lList[i]).CanFocus then
+        lLine := lLine + TWinControl(lList[i]).Name + '  ';
+  finally
+    lList.Free;
+  end;
+  TFile.AppendAllText(lPath, '== ' + aTitle + sLineBreak + lLine.Trim + sLineBreak + sLineBreak, TEncoding.UTF8);
+end;
+
+// Lists every accessible child of the file list, including the one without a simple child id.
+procedure DumpListChildren(aDialog: TfrmCommitDialog);
+var
+  lPath: string;
+  lLines: TStringList;
+  lList, lChild: IAccessible;
+  lChildren: array of Variant;
+  lCount, lObtained, i: Integer;
+  lWindow: HWND;
+  lClass: array[0..127] of Char;
+  lRect: TRect;
+begin
+  lPath := GetEnvironmentVariable(cDumpVariable);
+  if lPath = '' then
+    Exit;
+  lList := AccessibleFor(aDialog.lstFiles);
+  Assert.AreEqual(Integer(S_OK), Integer(lList.Get_accChildCount(lCount)));
+  SetLength(lChildren, lCount);
+  Assert.AreEqual(Integer(S_OK), Integer(AccessibleChildren(lList, 0, lCount, lChildren[0], lObtained)));
+  lLines := TStringList.Create;
+  try
+    lWindow := ListView_GetHeader(aDialog.lstFiles.Handle);
+    GetWindowRect(lWindow, lRect);
+    lLines.Add(Format('== Column header window: style 0x%x, size %d x %d, visible %s',
+      [GetWindowLong(lWindow, GWL_STYLE), lRect.Width, lRect.Height, BoolToStr(IsWindowVisible(lWindow), True)]));
+    lLines.Add(Format('== All accessible children of lstFiles (%d)', [lObtained]));
+    for i := 0 to lObtained - 1 do
+      if VarType(lChildren[i]) = varDispatch then
+      begin
+        lChild := IDispatch(lChildren[i]) as IAccessible;
+        lWindow := 0;
+        WindowFromAccessibleObject(lChild, @lWindow);
+        lClass[0] := #0;
+        GetClassName(lWindow, lClass, Length(lClass));
+        lLines.Add(AccessibleLine(Format('child %d (object, window class %s, window visible %s, WS_TABSTOP %s)',
+          [i + 1, string(lClass), BoolToStr(IsWindowVisible(lWindow), True),
+          BoolToStr(GetWindowLong(lWindow, GWL_STYLE) and WS_TABSTOP <> 0, True)]), lChild, CHILDID_SELF));
+      end else
+        lLines.Add(AccessibleLine(Format('child %d (item id %d)', [i + 1, Integer(lChildren[i])]), lList,
+          Integer(lChildren[i])));
     lLines.Add('');
     TFile.AppendAllText(lPath, lLines.Text, TEncoding.UTF8);
   finally
@@ -368,7 +460,7 @@ begin
   Assert.IsFalse(fGit.TryCommitSelected(fRoot, ' '#9#10, ['a.txt'], lError));
   Assert.AreEqual('Enter a commit message.', lError);
   Assert.IsFalse(fGit.TryCommitSelected(fRoot, 'Valid', [], lError));
-  Assert.AreEqual('Select at least one file to commit.', lError);
+  Assert.AreEqual('Check at least one file.', lError);
   Assert.AreEqual(lBefore, Git(['rev-parse', 'HEAD']));
 end;
 
@@ -548,22 +640,29 @@ begin
     Assert.IsTrue(lDialog.LoadRepository(fGit, fRoot, lError), lError);
     lFocused := lDialog.ActiveControl;
     Assert.AreEqual('Enter a commit message.', lDialog.lblHint.Caption);
+    Assert.IsTrue(lDialog.lblHint.TabStop, 'A hint with text is a tab stop');
     Assert.IsFalse(lDialog.btnCommit.Enabled);
     lDialog.memMessage.Text := 'Message';
     Assert.AreEqual('', lDialog.lblHint.Caption);
+    Assert.IsFalse(lDialog.lblHint.TabStop, 'An empty hint is not a tab stop');
     Assert.IsTrue(lDialog.btnCommit.Enabled);
     lDialog.lstFiles.Items[0].Checked := False;
     Assert.AreEqual('Check at least one file.', lDialog.lblHint.Caption);
+    Assert.IsTrue(lDialog.lblHint.TabStop);
+    // The dialog and the Git client name a missing file selection with the same words.
+    Assert.IsFalse(fGit.TryCommitSelected(fRoot, 'Valid', [], lError));
+    Assert.AreEqual(lDialog.lblHint.Caption, lError);
     Assert.IsFalse(lDialog.btnCommit.Enabled);
     lDialog.memMessage.Text := ' '#9#13#10;
     Assert.AreEqual('Check at least one file. Enter a commit message.', lDialog.lblHint.Caption);
     lDialog.lstFiles.Items[1].Checked := True;
     Assert.AreEqual('Enter a commit message.', lDialog.lblHint.Caption);
     Assert.IsTrue(lDialog.ActiveControl = lFocused, 'A changing hint must not move focus');
-    // The hint sits under the message field and is not a tab stop.
+    // The hint sits under the message field and follows it in tab order, ahead of the buttons.
     Assert.IsTrue(lDialog.lblHint.Parent = lDialog.pnlMessage);
     Assert.IsTrue(lDialog.lblHint.Top >= lDialog.memMessage.BoundsRect.Bottom);
-    Assert.IsFalse(lDialog.lblHint.TabStop);
+    Assert.IsTrue(lDialog.memMessage.TabOrder < lDialog.lblHint.TabOrder);
+    Assert.IsTrue(lDialog.pnlMessage.TabOrder < lDialog.pnlActions.TabOrder);
   finally
     lDialog.Free;
   end;
@@ -655,6 +754,9 @@ begin
     Assert.IsTrue(lDialog.btnCommit.Enabled);
     Assert.IsTrue(lDialog.btnCancel.Enabled);
     Assert.IsTrue(lDialog.ActiveControl = lDialog.btnCommit, 'Focus returns to where the commit was started');
+    Assert.IsTrue(GetFocus = lDialog.btnCommit.Handle, 'Keyboard focus returns with it');
+    Assert.AreEqual('', lDialog.lblHint.Caption);
+    Assert.IsFalse(lDialog.lblHint.TabStop);
   finally
     lDialog.Free;
   end;
@@ -789,6 +891,275 @@ begin
     lDialog.Free;
   end;
   Assert.AreEqual(2, lChecked);
+end;
+
+procedure PostKey(aKey: Word);
+var
+  lScan: Cardinal;
+begin
+  lScan := MapVirtualKey(aKey, 0) shl 16;
+  PostMessage(GetFocus, WM_KEYDOWN, aKey, LPARAM(lScan or 1));
+  PostMessage(GetFocus, WM_KEYUP, aKey, LPARAM(lScan or $C0000001));
+end;
+
+function FocusedName(aDialog: TfrmCommitDialog): string;
+var
+  lControl: TWinControl;
+begin
+  lControl := FindControl(GetFocus);
+  if lControl = nil then
+    Exit('(no VCL control)');
+  Result := lControl.Name;
+end;
+
+procedure TCommitDialogTests.TabReachesHintOnlyWhileItHasText;
+var
+  lDriver: TModalDriver;
+  lError: string;
+  lSteps: Integer;
+begin
+  lSteps := 0;
+  lDriver := TModalDriver.Create(
+    procedure(aDialog: TfrmCommitDialog; aTick: Integer)
+    var
+      lHint: IAccessible;
+    begin
+      case aTick of
+        1:
+          begin
+            Assert.AreEqual('Enter a commit message.', aDialog.lblHint.Caption);
+            aDialog.ActiveControl := aDialog.memMessage;
+            PostKey(VK_TAB);
+          end;
+        3:
+          begin
+            Assert.AreEqual('lblHint', FocusedName(aDialog), 'Tab from the message field reaches the hint');
+            lHint := AccessibleFor(aDialog.lblHint);
+            Assert.AreEqual('Enter a commit message.', AccessibleName(lHint, CHILDID_SELF));
+            Assert.AreEqual(cRoleStaticText, AccessibleRole(lHint, CHILDID_SELF));
+            // Screen readers drop a focus event from an object that does not report itself as focused.
+            Assert.AreEqual(cHintStates, AccessibleState(lHint, CHILDID_SELF) and cHintStates);
+            DumpAccessibility('Hint focused after Tab from the empty message field', aDialog);
+            PostKey(VK_TAB);
+          end;
+        5:
+          begin
+            Assert.AreEqual('btnCancel', FocusedName(aDialog), 'The disabled Commit button is skipped');
+            Assert.AreEqual(cStateReadOnly or cStateFocusable,
+              AccessibleState(AccessibleFor(aDialog.lblHint), CHILDID_SELF) and cHintStates);
+            DumpTabOrder('Tab order while the hint has text', aDialog);
+            aDialog.memMessage.Text := 'Message';
+            Assert.AreEqual('', aDialog.lblHint.Caption);
+            aDialog.ActiveControl := aDialog.memMessage;
+            PostKey(VK_TAB);
+          end;
+        7:
+          begin
+            Assert.AreEqual('btnCommit', FocusedName(aDialog), 'An empty hint is skipped');
+            Assert.AreEqual(cStateReadOnly,
+              AccessibleState(AccessibleFor(aDialog.lblHint), CHILDID_SELF) and cHintStates);
+            DumpAccessibility('Message entered: Tab from the message field', aDialog);
+            DumpTabOrder('Tab order while the hint is empty', aDialog);
+            // Assigning the text, unlike Clear, raises OnChange as typing does.
+            aDialog.memMessage.Text := '';
+            aDialog.ActiveControl := aDialog.memMessage;
+            PostKey(VK_TAB);
+          end;
+        9:
+          begin
+            Assert.AreEqual('lblHint', FocusedName(aDialog));
+            Inc(lSteps);
+            PostKey(VK_ESCAPE);
+          end;
+        25: Assert.Fail('Escape on the focused hint did not close the dialog');
+      end;
+    end);
+  try
+    Assert.IsFalse(TfrmCommitDialog.Execute(nil, fGit, fRoot, lError));
+    Assert.AreEqual('', lDriver.Failure);
+    Assert.AreEqual(1, lSteps);
+  finally
+    lDriver.Free;
+  end;
+end;
+
+procedure TCommitDialogTests.CommitKeepsFocusOnVisibleCommittingHint;
+var
+  lDialog: TCommitDialogProbe;
+  lError: string;
+
+  procedure CommitFrom(aControl: TWinControl; aResult, aRaise: Boolean);
+  begin
+    lDialog.FakeCommit := True;
+    lDialog.FakeResult := aResult;
+    lDialog.FakeRaise := aRaise;
+    lDialog.FocusDuringCommit := 0;
+    lDialog.ActiveControl := aControl;
+    Assert.IsTrue(GetFocus = aControl.Handle, 'precondition: ' + aControl.Name + ' owns keyboard focus');
+    try
+      lDialog.btnCommit.Click;
+    except
+      on EInOutError do
+        Assert.IsTrue(aRaise);
+    end;
+    Assert.IsTrue(lDialog.FocusDuringCommit <> lDialog.Handle, 'Focus must not fall back to the dialog window');
+    Assert.IsTrue(IsChild(lDialog.Handle, lDialog.FocusDuringCommit), 'A child control keeps focus');
+    Assert.IsTrue(lDialog.FocusDuringCommit = lDialog.lblHint.Handle, 'The hint owns focus during the commit');
+    Assert.AreEqual('Committing...', lDialog.HintDuringCommit);
+    Assert.IsTrue(lDialog.HintTabStopDuringCommit);
+    Assert.IsFalse(lDialog.HintPaintPendingDuringCommit, 'The hint is painted before the commit starts');
+    Assert.AreEqual(cHintStates, lDialog.HintStateDuringCommit and cHintStates,
+      'A screen reader is told that the hint has focus');
+    Assert.IsFalse(lDialog.CommitEnabledDuringCommit);
+    Assert.IsFalse(lDialog.CancelEnabledDuringCommit);
+    Assert.AreEqual('', lDialog.lblHint.Caption);
+    Assert.IsFalse(lDialog.lblHint.TabStop);
+  end;
+
+begin
+  Screen.Cursor := crDefault;
+  lDialog := TCommitDialogProbe.Create(nil);
+  try
+    Assert.IsTrue(lDialog.LoadRepository(fGit, fRoot, lError), lError);
+    lDialog.memMessage.Text := 'Message';
+    lDialog.Show;
+
+    CommitFrom(lDialog.btnCommit, False, False);
+    Assert.IsTrue(GetFocus = lDialog.btnCommit.Handle, 'After a failure focus returns to Commit');
+    CommitFrom(lDialog.lstFiles, False, False);
+    Assert.IsTrue(GetFocus = lDialog.lstFiles.Handle, 'After a failure focus returns to the file list');
+    CommitFrom(lDialog.memMessage, False, True);
+    Assert.IsTrue(GetFocus = lDialog.memMessage.Handle, 'After an exception focus returns to the message');
+    CommitFrom(lDialog.btnCancel, True, False);
+    Assert.AreEqual(Integer(mrOk), Integer(lDialog.ModalResult));
+  finally
+    lDialog.Free;
+    Screen.Cursor := crDefault;
+  end;
+end;
+
+function WrappedTextSize(aControl: TStaticText): TSize;
+var
+  lContext: HDC;
+  lPrevious: HGDIOBJ;
+  lRect: TRect;
+begin
+  lRect := Rect(0, 0, aControl.ClientWidth, 0);
+  lContext := GetDC(0);
+  try
+    lPrevious := SelectObject(lContext, aControl.Font.Handle);
+    DrawText(lContext, PChar(aControl.Caption), -1, lRect, DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+    SelectObject(lContext, lPrevious);
+  finally
+    ReleaseDC(0, lContext);
+  end;
+  Result.cx := lRect.Right;
+  Result.cy := lRect.Bottom;
+end;
+
+procedure AssertHintHoldsItsText(aDialog: TfrmCommitDialog; const aWhere: string);
+const
+  cTexts: array[0..3] of string = ('Check at least one file. Enter a commit message.',
+    'This repository has no changes to commit.', 'Enter a commit message.', 'Committing...');
+var
+  lText: string;
+  lSize: TSize;
+begin
+  for lText in cTexts do
+  begin
+    aDialog.lblHint.Caption := lText;
+    lSize := WrappedTextSize(aDialog.lblHint);
+    Assert.IsTrue(lSize.cy <= aDialog.lblHint.ClientHeight, Format('%s: "%s" needs height %d, hint has %d',
+      [aWhere, lText, lSize.cy, aDialog.lblHint.ClientHeight]));
+    Assert.IsTrue(lSize.cx <= aDialog.lblHint.ClientWidth, aWhere + ': width of ' + lText);
+    Assert.IsTrue((aDialog.lblHint.Top >= aDialog.memMessage.BoundsRect.Bottom) and
+      (aDialog.lblHint.BoundsRect.Bottom <= aDialog.pnlMessage.ClientHeight), aWhere + ': the hint stays in its panel');
+    Assert.IsTrue(aDialog.memMessage.Height > 0, aWhere + ': the message field remains');
+  end;
+end;
+
+procedure TCommitDialogTests.HintShowsWholeTextAtLargerScale;
+var
+  lDialog: TfrmCommitDialog;
+  lError: string;
+  lFontAt96: Integer;
+  lOneLine: Integer;
+begin
+  lDialog := TfrmCommitDialog.Create(nil);
+  try
+    Assert.IsTrue(lDialog.LoadRepository(fGit, fRoot, lError), lError);
+    lDialog.HandleNeeded;
+    lDialog.ScaleForPPI(96);
+    lDialog.Width := lDialog.Constraints.MinWidth;
+    lFontAt96 := Abs(lDialog.lblHint.Font.Height);
+    AssertHintHoldsItsText(lDialog, '96 DPI');
+    lDialog.ScaleForPPI(144);
+    lDialog.Width := lDialog.Constraints.MinWidth;
+    Assert.IsTrue(Abs(lDialog.lblHint.Font.Height) > lFontAt96, 'precondition: the font grew with the scale');
+    AssertHintHoldsItsText(lDialog, '150 percent');
+
+    // Larger text without a larger window: the longest hint has to wrap.
+    lDialog.lblHint.Caption := 'Committing...';
+    lDialog.Font.Height := MulDiv(lDialog.Font.Height, 2, 1);
+    lOneLine := WrappedTextSize(lDialog.lblHint).cy;
+    AssertHintHoldsItsText(lDialog, 'doubled text');
+    lDialog.lblHint.Caption := 'Check at least one file. Enter a commit message.';
+    Assert.IsTrue(WrappedTextSize(lDialog.lblHint).cy > lOneLine, 'precondition: the longest hint wraps');
+    // A wider dialog needs one line again and gives the room back to the message field.
+    lDialog.Width := lDialog.Width * 3;
+    Assert.IsTrue(lDialog.lblHint.ClientHeight < 2 * lOneLine, 'The hint shrinks when one line is enough');
+  finally
+    lDialog.Free;
+  end;
+end;
+
+procedure TCommitDialogTests.KeyboardCannotReachHiddenListHeader;
+const
+  cKeys: array[0..7] of Word = (VK_UP, VK_LEFT, VK_RIGHT, VK_HOME, VK_PRIOR, VK_DOWN, VK_END, VK_NEXT);
+var
+  lDriver: TModalDriver;
+  lError: string;
+  lChecked: Integer;
+begin
+  lChecked := 0;
+  lDriver := TModalDriver.Create(
+    procedure(aDialog: TfrmCommitDialog; aTick: Integer)
+    var
+      lHeader: HWND;
+      lRect: TRect;
+      lFocused: Integer;
+    begin
+      if aTick = 1 then
+      begin
+        DumpListChildren(aDialog);
+        lHeader := ListView_GetHeader(aDialog.lstFiles.Handle);
+        Assert.IsTrue(lHeader <> 0);
+        Assert.AreEqual(0, GetWindowLong(lHeader, GWL_STYLE) and WS_TABSTOP);
+        Assert.IsTrue(GetWindowLong(lHeader, GWL_STYLE) and HDS_HIDDEN <> 0, 'The column header is hidden');
+        Assert.IsTrue(GetWindowRect(lHeader, lRect));
+        Assert.AreEqual(0, lRect.Height);
+      end;
+      if aTick > 1 then
+      begin
+        Assert.IsTrue(GetFocus = aDialog.lstFiles.Handle, Format('Focus left the list after key %d', [lChecked]));
+        lFocused := ListView_GetNextItem(aDialog.lstFiles.Handle, -1, LVNI_FOCUSED);
+        Assert.IsTrue((lFocused >= 0) and (lFocused < aDialog.lstFiles.Items.Count), 'A file keeps the item focus');
+        Inc(lChecked);
+      end;
+      if aTick - 1 <= High(cKeys) then
+      begin
+        if aTick - 1 >= 0 then
+          PostKey(cKeys[aTick - 1]);
+      end else if aTick = High(cKeys) + 3 then
+        aDialog.ModalResult := mrCancel;
+    end);
+  try
+    Assert.IsFalse(TfrmCommitDialog.Execute(nil, fGit, fRoot, lError));
+    Assert.AreEqual('', lDriver.Failure);
+    Assert.AreEqual(High(cKeys) + 2, lChecked);
+  finally
+    lDriver.Free;
+  end;
 end;
 
 initialization
