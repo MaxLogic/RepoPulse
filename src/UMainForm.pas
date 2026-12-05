@@ -4,14 +4,14 @@ interface
 
 uses
   System.Classes, System.DateUtils, System.Diagnostics, System.Generics.Collections, System.ImageList, System.IOUtils,
-  System.Skia, System.SyncObjs, System.SysUtils, System.Types,
+  System.Skia, System.SyncObjs, System.SysUtils, System.Types, System.UITypes,
   Winapi.Messages, Winapi.ShellAPI, Winapi.Windows,
   Vcl.BaseImageCollection, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs,
   Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.ImgList, Vcl.Menus, Vcl.Skia, Vcl.StdCtrls,
   Vcl.VirtualImageList,
   AdvTypes, VirtualTrees, VirtualTrees.Accessibility,
   AutoFree, AutoHourGlass, CancelToken, MaxLogic.ApplicationMessageManager, MaxLogic.Logger,
-  UAppSettings, UBoundedParallel, UBulkActionResults, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
+  AccessibilityAnnotations, UAppSettings, UBoundedParallel, UBulkActionResults, UCommitDialog, UFolderSelection, UFolderTreeFrame, UGitClient, UModels,
   UPathRules, URepoBadges, URepoCache, URepoListModel, URepoPathDisplay, URepoScanner, URepositoryAccessibility,
   URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp,
   UTextDetailsDialog, UTortoiseGit, UUiEventQueue;
@@ -21,6 +21,9 @@ type
   TRepoAction = (raPull, raCommit, raPush, raFetch, raFixSubmoduleMain, raRescan, raOpenFolder);
   TRepoFilter = (rfAttention, rfOperationFailed, rfScanFailed, rfUnrelatedHistory,
     rfReadyToPull, rfBehindOnly, rfDiverged, rfAhead, rfDirty, rfDetached, rfNoIssues, rfAll, rfNotAnalyzed);
+
+  TSettingField = (sfFolderDepth, sfAnalysisThreads, sfActionThreads, sfFetchInterval);
+  TEmptyListCause = (elcNone, elcNoFolderIncluded, elcNoRepositoriesKnown, elcAllHidden);
 
   TRepositoryOperationKind = (rokDiscovery, rokAnalysis);
   TRepositoryOperationRequest = record
@@ -60,6 +63,8 @@ type
     lblStatusFilter: TStaticText;
     btnStatusFilterHelp: TButton;
     pnlToolbarActions: TPanel;
+    pnlRepoArea: TPanel;
+    lblEmptyList: TStaticText;
     RepoTree: TVirtualStringTree;
     tmrUi: TTimer;
     btnScan: TButton;
@@ -88,6 +93,7 @@ type
     pnlCacheField: TPanel;
     edtCacheTtl: TEdit;
     lblCacheTtl: TStaticText;
+    lblCacheTtlHelp: TStaticText;
     chkDebugLog: TCheckBox;
     pnlDebugPathField: TPanel;
     edtDebugLogPath: TEdit;
@@ -118,6 +124,9 @@ type
     BalloonHint: TBalloonHint;
     procedure FormCreate(Sender: TObject);
     procedure FormDestroy(Sender: TObject);
+    procedure FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
+    procedure SettingsEditExit(aSender: TObject);
+    procedure pnlRepoAreaResize(aSender: TObject);
     procedure btnBrowseStartClick(Sender: TObject);
     procedure btnScanClick(Sender: TObject);
     procedure btnAnalyzeReposClick(aSender: TObject);
@@ -150,6 +159,10 @@ type
       aNode: PVirtualNode; aColumn: TColumnIndex; aTextType: TVSTTextType);
     procedure tmrUiTimer(Sender: TObject);
   protected
+    procedure AlignControls(aControl: TControl; var aRect: TRect); override;
+    procedure ChangeScale(M, D: Integer; isDpiChange: Boolean); override;
+    procedure ArrangeToolbar;
+    procedure ApplyButtonIconColors;
     procedure InvalidateRepositoryColors; virtual;
     procedure ApplyRepositoryExclusions(const aPatterns: TArray<string>);
     function RepositoryCachePath: string; virtual;
@@ -165,6 +178,9 @@ type
     procedure RefreshRepoTree(const aSelectionRoot: string = '');
     procedure ShowBulkActionSummary(const aCaption, aText: string); virtual;
     procedure ShowImmediateActionError(const aCaption, aText: string); virtual;
+    procedure ShowSettingsError(const aText: string); virtual;
+    function AppSettings: TAppSettings;
+    procedure UpdateStatusFilterItems;
     procedure UpdateSearchFilterCaption(const aMatchedCount, aDiscoveredCount: Integer;
       const aHasCounts: Boolean);
   private
@@ -174,10 +190,18 @@ type
     fQueue: TUiEventQueue;
     fScanThread: TThread;
     fOperationTerminalReceived: Boolean;
-    fOperationCaption: string;
+    fOperationKind: TRepositoryOperationKind;
+    fJobTotal: Integer;
+    fJobDone: Integer;
+    fJobFailed: Integer;
+    fDiscoveryFound: Integer;
     fCacheLoadThread: TThread;
     fCacheLoading: Boolean;
     fCommitDialogOpen: Boolean;
+    fValidatingSettings: Boolean;
+    fArrangingToolbar: Boolean;
+    fStatusMessage: string;
+    fStatusAdvice: string;
     fCacheFilePath: string;
     fCancelToken: iCancelToken;
     fActionThreads: TList<TThread>;
@@ -210,10 +234,28 @@ type
     procedure LoadSettingsToUi;
     procedure FolderSelectionChanged(aSender: TObject);
     procedure FolderDiscoverHere(aSender: TObject; const aPath: string);
-    function ReadSettingsFromUi(out aError: string): Boolean;
+    function ReadSettingsFromUi(out aField: TSettingField; out aError: string): Boolean;
+    function SettingFieldEdit(const aField: TSettingField): TEdit;
+    function TryReadSettingField(const aField: TSettingField; out aValue: Integer;
+      out aError: string): Boolean;
+    procedure StoreSettingField(const aField: TSettingField; const aValue: Integer);
+    function ValidateSettingField(const aField: TSettingField): Boolean;
+    function ValidateAllSettingFields: Boolean;
+    procedure ReportInvalidSetting(const aField: TSettingField; const aError: string);
+    function TryReadSettingsForJob: Boolean;
+    procedure FocusIfPossible(const aControl: TWinControl);
+    procedure MoveFocusBetweenPanes(const aBackward: Boolean);
     function ResolveIgnoreDirsPath: string;
     function GetRelativeRepoPath(const aRepoRoot: string): string;
-    procedure UpdateStatusFilterItems;
+    function EmptyListCause: TEmptyListCause;
+    function EmptyListText(const aCause: TEmptyListCause): string;
+    procedure UpdateEmptyListMessage;
+    procedure FitEmptyListMessage;
+    procedure ArrangeToolbarForWidth(const aToolbarWidth: Integer);
+    function StatusJobActive: Boolean;
+    function FilterListOpen: Boolean;
+    procedure ForgetStatusMessage;
+    procedure ShowStatus;
     procedure UpdateExclusionsCaption;
     procedure StartScan;
     function CreateDiscoveryRequest: TRepositoryOperationRequest;
@@ -228,6 +270,8 @@ type
     procedure StartCacheLoad;
     function BuildObservationText(const aStatus: TRepoStatus): string;
     procedure SetScanningState(const aScanning: Boolean);
+    function BuildOperationProgressText: string;
+    procedure ShowJobProgress(const aText: string);
     procedure SetBulkActionState(const aRunning: Boolean);
     procedure BeginActionBusy;
     procedure EndActionBusy(const aCount: Integer = 1);
@@ -275,25 +319,36 @@ uses
 
 resourcestring
   rsNoMatchingPrefix = 'No repositories match the current filters.';
-  rsNoMatchingRepositories = 'Clear search and status filters, change folder selection, or open Exclusions.';
+  rsNoMatchingRepositories = 'Choose Clear filters (Alt+I), change the folder selection, or open Exclusions (Alt+E).';
   rsExclusions = '&Exclusions...';
   rsExclusionsCount = '&Exclusions (%d)...';
   rsVisibleRepositoryCount = 'Showing %d of %d known repositories.';
-  rsFormCaption = 'RepoPulse - Scan Git Repos';
+  rsEmptyNoFolderIncluded = 'No folder is included. Check folders in the Folders pane (Alt+D), ' +
+    'then choose Update Repo list (Alt+U).';
+  rsEmptyNoRepositoriesKnown = 'No repositories are known yet. Choose Update Repo list (Alt+U).';
+  rsSearchFilterHelpName = 'Search Filter help';
+  rsStatusFilterHelpName = 'Status Filter help';
+  rsFormCaption = 'RepoPulse';
   rsSettingsHeader = 'Settings';
   rsTraversalOptions = 'Traversal &options...';
-  rsStatusFilter = 'Status Filter';
-  rsMaxDepth = 'Max depth';
-  rsThrottle = 'Scan &threads';
-  rsActionThrottle = 'Pull/Push t&hreads';
-  rsCacheTtl = 'Refresh Interval';
-  rsDebugLog = 'Debug log';
-  rsDebugLogPath = 'Debug log path';
+  rsStatusFilter = 'S&tatus Filter';
+  rsMaxDepth = 'Folde&r depth for Update Repo list';
+  rsThrottle = 'Anal&ysis threads';
+  rsActionThrottle = 'Pull a&nd Push threads';
+  rsCacheTtl = 'Fetch inter&val in seconds';
+  rsCacheTtlDescription = 'Analyze fetches a remote again when its last fetch is older than this. 0 fetches every time.';
+  rsDebugLog = 'De&bug log';
+  rsDebugLogPath = 'Debu&g log path';
+  rsFieldFolderDepth = 'Folder depth';
+  rsFieldAnalysisThreads = 'Analysis threads';
+  rsFieldActionThreads = 'Pull and Push threads';
+  rsFieldFetchInterval = 'Fetch interval';
+  rsErrSettingWholeNumber = '%s must be a whole number of %d or more.';
   rsRowClean = 'Clean';
   rsRowParent = 'In %s';
   rsFilterAttention = 'Needs attention';
   rsFilterOperationFailed = 'Operation failed';
-  rsFilterScanFailed = 'Scan failed';
+  rsFilterScanFailed = 'Analysis failed';
   rsFilterUnrelatedHistory = 'Unrelated history';
   rsFilterReadyToPull = 'Safe pull: no local changes and behind';
   rsFilterBehindOnly = 'Behind, not ahead';
@@ -304,10 +359,10 @@ resourcestring
   rsFilterNoIssues = 'No issues';
   rsFilterAll = 'All';
   rsFilterNotAnalyzed = 'Not analyzed';
-  rsNotAnalyzedEmpty = '%d not analyzed. Select Not analyzed or All, then Analyze Repos.';
+  rsNotAnalyzedEmpty = '%d not analyzed. Select Not analyzed or All, then Analyze Repos (F5).';
   rsFilterCountFmt = '%s (%d)';
-  rsPullAll = 'Pull all';
-  rsPushAll = 'Push all';
+  rsPullAll = '&Pull all';
+  rsPushAll = 'Pus&h all';
   rsPullVisibleHint = 'Runs Pull for every visible repository with a Pull action. ' +
     'Search Filter and Status Filter define the visible subset.';
   rsPushVisibleHint = 'Runs Push for every visible repository with a Push action. ' +
@@ -316,17 +371,17 @@ resourcestring
     'and Pull all and Push all use that visible subset.';
   rsStatusFilterHint = 'Narrows the current repository list. Pull all and Push all use only ' +
     'repositories visible in this status.';
-  rsRescanAction = 'Rescan';
+  rsRescanAction = 'Analyze';
   rsRescanCaption = '&Analyze this repo';
   rsTortoiseGitCommit = '&TortoiseGit Commit...';
   rsTortoiseGitSync = 'TortoiseGit &Sync...';
   rsTortoiseGitLog = 'TortoiseGit &Log...';
   rsLastPullError = 'Show last Pull &error...';
   rsLastPushError = 'Show last Pus&h error...';
-  rsLastScanError = 'Show last Sca&n error...';
+  rsLastScanError = 'Show last A&nalysis error...';
   rsLastPullErrorTitle = 'Last Pull error';
   rsLastPushErrorTitle = 'Last Push error';
-  rsLastScanErrorTitle = 'Last Scan error';
+  rsLastScanErrorTitle = 'Last analysis error';
   rsFilterHelpTitle = 'Search Filter Help';
   rsFilterHelp = 'The filter uses an Everything-inspired search syntax.'#13#10#13#10 +
     'Words separated by spaces must all match.'#13#10 +
@@ -335,7 +390,10 @@ resourcestring
     'Use quotes to keep spaces together: "team tools".'#13#10 +
     'Use * for any text and ? for one character: max* or repo?.';
   rsSearchFilterCountFmt = '%s (%d of %d)';
-  rsBulkProgressFmt = '%s %d of %d repositories...';
+  rsBulkProgressFmt = '%s %d of %d repositories';
+  rsAnalysisProgressFmt = 'Analyzing %d of %d repositories';
+  rsDiscoveryProgressFmt = 'Updating repository list: %d found';
+  rsFailedSuffixFmt = ', %d failed';
   rsBulkFinishedFmt = '%s finished for %d repositories.';
   rsBulkStoppedFmt = '%s stopped after %d of %d repositories.';
   rsBulkFailuresTitleFmt = '%s failures';
@@ -346,20 +404,18 @@ resourcestring
 
 const
   rsTargetName = 'Search &Filter';
-  rsScan = 'Update Repo list';
-  rsAnalyzeRepos = 'Analyze Repos';
-  rsScanActivity = 'Updating repository list...';
-  rsAnalyzeActivity = 'Analyzing repositories...';
-  rsDiscoveryOperation = 'Repository list update';
-  rsAnalysisOperation = 'Repository analysis';
+  rsScan = '&Update Repo list';
+  rsAnalyzeRepos = '&Analyze Repos';
+  rsDiscoveryOperation = 'Update Repo list';
+  rsAnalysisOperation = 'Analysis';
   rsDiscoveryComplete = 'Repository list updated: %d found, %d visible overall.';
   rsAnalysisComplete = 'Analysis completed: %d of %d repositories.';
   rsOperationCancelled = '%s cancelled.';
   rsOperationFailed = '%s failed: %s';
-  rsCancel = 'Cancel';
-  rsSettings = 'Settings';
-  rsShowLog = 'Show log';
-  rsHideLog = 'Hide log';
+  rsCancel = '&Cancel';
+  rsSettings = '&Settings';
+  rsShowLog = 'Show &log';
+  rsHideLog = 'Hide &log';
   rsPull = 'Pull';
   rsCommit = 'Commit';
   rsPush = 'Push';
@@ -372,19 +428,11 @@ const
   rsPushMenu = 'P&ush';
   rsRealignMenu = '&Realign branch to remote main...';
   rsOpenFolderMenu = '&Open folder...';
-  rsInvalidInput = 'Invalid input: ';
-  rsErrMaxDepthNumber = 'MaxDepth must be a number';
-  rsErrMaxDepthRange = 'MaxDepth must be >= 0';
-  rsErrThrottleNumber = 'ThrottleLimit must be a number';
-  rsErrThrottleRange = 'ThrottleLimit must be >= 1';
-  rsErrActionThrottleNumber = 'Pull/Push threads must be a number';
-  rsErrActionThrottleRange = 'Pull/Push threads must be >= 1';
-  rsErrCacheTtlNumber = 'CacheTtlSeconds must be a number';
-  rsErrCacheTtlRange = 'CacheTtlSeconds must be >= 0';
   rsStatusReady = 'Ready';
-  rsStatusScanning = 'Scanning...';
+  rsStatusScanning = 'Working...';
   rsLoadingInventory = 'Loading saved repositories...';
-  rsAnalysisRequired = 'Analyze this repository before changing it.';
+  rsAnalysisRequired = 'Analyze this repository before changing it. Choose Analyze this repo in its menu, ' +
+    'or Analyze Repos (F5).';
   rsInventoryLoaded = 'Saved repositories loaded: %d';
   rsLastAnalyzed = 'Last analyzed %s';
   rsObservationNow = 'just now';
@@ -410,7 +458,8 @@ const
   rsRealignNotDirty = 'There are no uncommitted changes to tracked files.';
 
 const
-  cLogScanStarted = 'Repository operation started.';
+  cLogDiscoveryStarted = 'Update Repo list started.';
+  cLogAnalysisStarted = 'Analysis started: %d repositories.';
   cLogScanCancelled = 'Cancel requested.';
   cLogAction = 'Action';
   cLogActionOk = 'OK';
@@ -475,6 +524,7 @@ begin
   lblThrottle.Caption := rsThrottle;
   lblActionThrottle.Caption := rsActionThrottle;
   lblCacheTtl.Caption := rsCacheTtl;
+  lblCacheTtlHelp.Caption := rsCacheTtlDescription;
   chkDebugLog.Caption := rsDebugLog;
   lblDebugLogPath.Caption := rsDebugLogPath;
   lblTargetName.Caption := rsTargetName;
@@ -482,7 +532,7 @@ begin
 
   btnScan.Caption := rsScan;
   btnAnalyzeRepos.Caption := rsAnalyzeRepos;
-  lblScanActivity.Caption := rsScanActivity;
+  lblScanActivity.Caption := '';
   btnSettings.Caption := rsSettings;
   btnShowLog.Caption := rsShowLog;
   btnPullVisible.Caption := rsPullAll;
@@ -554,7 +604,94 @@ begin
   UpdateBulkActionButtons;
   UpdateStatusFilterItems;
   InstallRepositoryAccessibility(RepoTree);
+  // The visible caption stays "?"; screen readers read what the button is for. The buttons own the annotations.
+  TAccessibleNameAnnotation.Create(btnFilterHelp, rsSearchFilterHelpName);
+  TAccessibleNameAnnotation.Create(btnStatusFilterHelp, rsStatusFilterHelpName);
+  ApplyButtonIconColors;
+  ArrangeToolbar;
   StartCacheLoad;
+end;
+
+procedure TfrmMain.ChangeScale(M, D: Integer; isDpiChange: Boolean);
+begin
+  inherited;
+  ArrangeToolbar;
+end;
+
+// The toolbar's height depends on the width it gets, and the panels below it are placed from that height. A height
+// set from the toolbar's own resize comes too late: the form is still aligning and drops that request, so the
+// panels keep covering the second row until the next resize. Arranging first gives this pass the final height.
+procedure TfrmMain.AlignControls(aControl: TControl; var aRect: TRect);
+var
+  lToolbarWidth: Integer;
+begin
+  if not (csLoading in ComponentState) and (pnlToolbar <> nil) and pnlToolbar.Visible then
+  begin
+    lToolbarWidth := aRect.Width;
+    if pnlToolbar.AlignWithMargins then
+      Dec(lToolbarWidth, pnlToolbar.Margins.Left + pnlToolbar.Margins.Right);
+    ArrangeToolbarForWidth(lToolbarWidth);
+  end;
+  inherited;
+end;
+
+procedure TfrmMain.ArrangeToolbar;
+begin
+  if pnlToolbar <> nil then
+    ArrangeToolbarForWidth(pnlToolbar.Width);
+end;
+
+procedure TfrmMain.ArrangeToolbarForWidth(const aToolbarWidth: Integer);
+
+  function OuterWidth(const aControl: TControl): Integer;
+  begin
+    Result := aControl.Width;
+    if aControl.AlignWithMargins then
+      Inc(Result, aControl.Margins.Left + aControl.Margins.Right);
+  end;
+
+  function OuterHeight(const aControl: TControl): Integer;
+  begin
+    Result := aControl.Height;
+    if aControl.AlignWithMargins then
+      Inc(Result, aControl.Margins.Top + aControl.Margins.Bottom);
+  end;
+
+var
+  lActionsWidth, lAvailable, lFieldsHeight, lActionsHeight, lHeight, i: Integer;
+begin
+  // The commands move to a second row when one row would overlap the filters.
+  if fArrangingToolbar or (pnlToolbarActions = nil) then
+    Exit;
+  fArrangingToolbar := True;
+  try
+    lActionsWidth := 0;
+    for i := 0 to pnlToolbarActions.ControlCount - 1 do
+      if pnlToolbarActions.Controls[i].Visible then
+        Inc(lActionsWidth, OuterWidth(pnlToolbarActions.Controls[i]));
+    lAvailable := aToolbarWidth - (pnlToolbar.Width - pnlToolbar.ClientWidth) - pnlToolbar.Padding.Left -
+      pnlToolbar.Padding.Right;
+    lFieldsHeight := OuterHeight(pnlFilterField);
+    lActionsHeight := OuterHeight(btnScan);
+    if lAvailable < OuterWidth(pnlFilterField) + OuterWidth(pnlStatusFilter) + lActionsWidth then
+    begin
+      pnlToolbarActions.Align := alBottom;
+      pnlToolbarActions.Height := lActionsHeight;
+      lHeight := lFieldsHeight + lActionsHeight;
+    end else
+    begin
+      pnlToolbarActions.Align := alRight;
+      pnlToolbarActions.Width := lActionsWidth;
+      lHeight := lFieldsHeight;
+      if lActionsHeight > lHeight then
+        lHeight := lActionsHeight;
+    end;
+    Inc(lHeight, pnlToolbar.Padding.Top + pnlToolbar.Padding.Bottom);
+    if pnlToolbar.Height <> lHeight then
+      pnlToolbar.Height := lHeight;
+  finally
+    fArrangingToolbar := False;
+  end;
 end;
 
 procedure TfrmMain.FormDestroy(Sender: TObject);
@@ -568,6 +705,7 @@ begin
   ScanAnimation.Animation.Enabled := False;
   BulkAnimation.Animation.Loop := False;
   BulkAnimation.Animation.Enabled := False;
+  ActivityPanel.Visible := False;
   FreeAndNil(fRedirectMouseWheel);
 
   if fScanThread <> nil then
@@ -635,13 +773,37 @@ end;
 procedure TfrmMain.CMSysColorChange(var aMessage: TMessage);
 begin
   inherited;
+  ApplyButtonIconColors;
   InvalidateRepositoryColors;
 end;
 
 procedure TfrmMain.CMWinIniChange(var aMessage: TMessage);
 begin
   inherited;
+  ApplyButtonIconColors;
   InvalidateRepositoryColors;
+end;
+
+procedure TfrmMain.ApplyButtonIconColors;
+var
+  lHighContrast: Boolean;
+  lItem: TAdvSVGImageCollectionItem;
+  lTextColor: TColor;
+  i: Integer;
+begin
+  // Neutral icons draw in the button text colour, so a contrast theme keeps them readable.
+  // Pull and Push keep their colours unless a contrast theme is active.
+  lTextColor := ColorToRGB(clBtnText);
+  lHighContrast := IsHighContrastActive;
+  for i := 0 to ButtonSvgCollection.Images.Count - 1 do
+  begin
+    lItem := ButtonSvgCollection.Images[i];
+    if SameText(lItem.Name, 'scan') or SameText(lItem.Name, 'settings') or lHighContrast then
+      lItem.CustomStrokeColor := lTextColor
+    else
+      lItem.CustomStrokeColor := -1;
+  end;
+  ButtonImages.UpdateImageList;
 end;
 
 procedure TfrmMain.InvalidateRepositoryColors;
@@ -682,6 +844,7 @@ var
 begin
   if fShuttingDown or (fRepoListModel = nil) then
     Exit;
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fSettings.FolderSelectionRules := FolderPane.Rules;
@@ -695,16 +858,13 @@ end;
 procedure TfrmMain.FolderDiscoverHere(aSender: TObject; const aPath: string);
 var
   lRequest: TRepositoryOperationRequest;
-  lError, lSearchText: string;
+  lSearchText: string;
 begin
   if RepositoryJobBlocked or (Trim(aPath) = '') then
     Exit;
   lSearchText := cboTargetName.Text;
-  if not ReadSettingsFromUi(lError) then
-  begin
-    MessageDlg(rsInvalidInput + lError, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   cboTargetName.Text := lSearchText;
   fSettings.TargetRepoName := lSearchText;
   fSettings.Save;
@@ -715,7 +875,144 @@ begin
   StartRepositoryOperation(lRequest);
 end;
 
-function TfrmMain.ReadSettingsFromUi(out aError: string): Boolean;
+function TfrmMain.SettingFieldEdit(const aField: TSettingField): TEdit;
+begin
+  case aField of
+    TSettingField.sfFolderDepth: Result := edtMaxDepth;
+    TSettingField.sfAnalysisThreads: Result := edtThrottle;
+    TSettingField.sfActionThreads: Result := edtActionThrottle;
+  else
+    Result := edtCacheTtl;
+  end;
+end;
+
+function TfrmMain.TryReadSettingField(const aField: TSettingField; out aValue: Integer;
+  out aError: string): Boolean;
+var
+  lName: string;
+  lMinimum: Integer;
+begin
+  aError := '';
+  case aField of
+    TSettingField.sfFolderDepth:
+      begin
+        lName := rsFieldFolderDepth;
+        lMinimum := 0;
+      end;
+    TSettingField.sfAnalysisThreads:
+      begin
+        lName := rsFieldAnalysisThreads;
+        lMinimum := 1;
+      end;
+    TSettingField.sfActionThreads:
+      begin
+        lName := rsFieldActionThreads;
+        lMinimum := 1;
+      end;
+  else
+    lName := rsFieldFetchInterval;
+    lMinimum := 0;
+  end;
+  Result := TryStrToInt(Trim(SettingFieldEdit(aField).Text), aValue) and (aValue >= lMinimum);
+  if not Result then
+    aError := Format(rsErrSettingWholeNumber, [lName, lMinimum]);
+end;
+
+procedure TfrmMain.StoreSettingField(const aField: TSettingField; const aValue: Integer);
+begin
+  case aField of
+    TSettingField.sfFolderDepth: fSettings.MaxDepth := aValue;
+    TSettingField.sfAnalysisThreads: fSettings.ThrottleLimit := aValue;
+    TSettingField.sfActionThreads: fSettings.ActionThrottleLimit := aValue;
+  else
+    fSettings.CacheTtlSeconds := aValue;
+  end;
+end;
+
+procedure TfrmMain.ShowSettingsError(const aText: string);
+begin
+  MessageDlg(aText, mtWarning, [mbOK], 0);
+end;
+
+function TfrmMain.AppSettings: TAppSettings;
+begin
+  Result := fSettings;
+end;
+
+procedure TfrmMain.FocusIfPossible(const aControl: TWinControl);
+begin
+  // ActiveControl works for a hidden form too; SetFocus would raise there.
+  if (aControl <> nil) and aControl.CanFocus then
+    ActiveControl := aControl;
+end;
+
+procedure TfrmMain.ReportInvalidSetting(const aField: TSettingField; const aError: string);
+var
+  lWasValidating: Boolean;
+begin
+  // Moving focus back fires the OnExit of the control that just received it; ignore those.
+  lWasValidating := fValidatingSettings;
+  fValidatingSettings := True;
+  try
+    if not pnlSettingsDrawer.Visible then
+    begin
+      pnlSettingsDrawer.Visible := True;
+      pnlSettingsDrawer.BringToFront;
+    end;
+    ShowSettingsError(aError);
+    FocusIfPossible(SettingFieldEdit(aField));
+  finally
+    fValidatingSettings := lWasValidating;
+  end;
+end;
+
+function TfrmMain.ValidateSettingField(const aField: TSettingField): Boolean;
+var
+  lValue: Integer;
+  lError: string;
+begin
+  Result := TryReadSettingField(aField, lValue, lError);
+  if Result then
+    StoreSettingField(aField, lValue)
+  else
+    ReportInvalidSetting(aField, lError);
+end;
+
+function TfrmMain.ValidateAllSettingFields: Boolean;
+var
+  lField: TSettingField;
+begin
+  for lField := Low(TSettingField) to High(TSettingField) do
+    if not ValidateSettingField(lField) then
+      Exit(False);
+  Result := True;
+end;
+
+procedure TfrmMain.SettingsEditExit(aSender: TObject);
+var
+  lField: TSettingField;
+begin
+  if fValidatingSettings or fShuttingDown then
+    Exit;
+  for lField := Low(TSettingField) to High(TSettingField) do
+    if aSender = SettingFieldEdit(lField) then
+    begin
+      ValidateSettingField(lField);
+      Exit;
+    end;
+end;
+
+function TfrmMain.TryReadSettingsForJob: Boolean;
+var
+  lField: TSettingField;
+  lError: string;
+begin
+  Result := ReadSettingsFromUi(lField, lError);
+  if not Result then
+    ReportInvalidSetting(lField, lError);
+end;
+
+function TfrmMain.ReadSettingsFromUi(out aField: TSettingField; out aError: string): Boolean;
 var
   g: TGarbos;
   lNum: Integer;
@@ -724,57 +1021,22 @@ var
   lFound: Boolean;
   lItem: string;
   lRepoNameHistory: TArray<string>;
+  lField: TSettingField;
 begin
   aError := '';
-  Result := False;
-
-  if not TryStrToInt(Trim(edtMaxDepth.Text), lNum) then
+  aField := TSettingField.sfFolderDepth;
+  // Check every field before storing any, so a rejected job leaves the settings unchanged.
+  for lField := Low(TSettingField) to High(TSettingField) do
+    if not TryReadSettingField(lField, lNum, aError) then
+    begin
+      aField := lField;
+      Exit(False);
+    end;
+  for lField := Low(TSettingField) to High(TSettingField) do
   begin
-    aError := rsErrMaxDepthNumber;
-    Exit(False);
+    TryReadSettingField(lField, lNum, aError);
+    StoreSettingField(lField, lNum);
   end;
-  if lNum < 0 then
-  begin
-    aError := rsErrMaxDepthRange;
-    Exit(False);
-  end;
-  fSettings.MaxDepth := lNum;
-
-  if not TryStrToInt(Trim(edtThrottle.Text), lNum) then
-  begin
-    aError := rsErrThrottleNumber;
-    Exit(False);
-  end;
-  if lNum < 1 then
-  begin
-    aError := rsErrThrottleRange;
-    Exit(False);
-  end;
-  fSettings.ThrottleLimit := lNum;
-
-  if not TryStrToInt(Trim(edtActionThrottle.Text), lNum) then
-  begin
-    aError := rsErrActionThrottleNumber;
-    Exit(False);
-  end;
-  if lNum < 1 then
-  begin
-    aError := rsErrActionThrottleRange;
-    Exit(False);
-  end;
-  fSettings.ActionThrottleLimit := lNum;
-
-  if not TryStrToInt(Trim(edtCacheTtl.Text), lNum) then
-  begin
-    aError := rsErrCacheTtlNumber;
-    Exit(False);
-  end;
-  if lNum < 0 then
-  begin
-    aError := rsErrCacheTtlRange;
-    Exit(False);
-  end;
-  fSettings.CacheTtlSeconds := lNum;
 
   fSettings.DebugLogEnabled := chkDebugLog.Checked;
   fSettings.DebugLogPath := Trim(edtDebugLogPath.Text);
@@ -846,15 +1108,54 @@ begin
   Result := BuildRelativeRepoPath(aRepoRoot, SelectedFolderRoots(FolderPane.Rules));
 end;
 
+// The latest message; the empty-list advice may follow it (see UpdateEmptyListMessage).
 procedure TfrmMain.UpdateStatusText(const aText: string);
 begin
-  stsMain.SimpleText := aText;
+  fStatusMessage := aText;
+  ShowStatus;
+end;
+
+// The status bar reads the latest message, then the advice for an empty list. With neither, it counts the rows.
+procedure TfrmMain.ShowStatus;
+var
+  lText: string;
+begin
+  if (fStatusMessage = '') and (fStatusAdvice = '') then
+  begin
+    if (fRepoListModel <> nil) and (fRepoListModel.Count > 0) then
+      lText := Format(rsVisibleRepositoryCount, [fRepoListModel.VisibleCount, fRepoListModel.Count])
+    else
+      lText := rsStatusReady;
+  end else if fStatusAdvice = '' then
+    lText := fStatusMessage
+  else if fStatusMessage = '' then
+    lText := fStatusAdvice
+  else if CharInSet(fStatusMessage[Length(fStatusMessage)], ['.', '!', '?']) then
+    lText := fStatusMessage + ' ' + fStatusAdvice
+  else
+    lText := fStatusMessage + '. ' + fStatusAdvice;
+  if stsMain.SimpleText <> lText then
+    stsMain.SimpleText := lText;
+end;
+
+// A running repository job or bulk action keeps its progress in the status bar, and its summary when it ends.
+function TfrmMain.StatusJobActive: Boolean;
+begin
+  Result := ((fScanThread <> nil) and not fOperationTerminalReceived) or fBulkActionRunning;
+end;
+
+// After the user changes what the list shows, an older message no longer describes it.
+procedure TfrmMain.ForgetStatusMessage;
+begin
+  if not StatusJobActive then
+    fStatusMessage := '';
 end;
 
 procedure TfrmMain.ApplyStatusFilter;
 var
   lSelectedRoot: string;
 begin
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fRepoListModel.SetFilter(TRepoListFilter(Ord(fStatusFilter)));
@@ -870,6 +1171,7 @@ var
 begin
   if fRepoListModel = nil then
     Exit;
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fRepoListModel.SetSearchQuery(cboTargetName.Text);
@@ -883,6 +1185,7 @@ procedure TfrmMain.ApplyRepositoryExclusions(const aPatterns: TArray<string>);
 var
   lSelectedRoot: string;
 begin
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   fSettings.RepositoryExclusions := Copy(aPatterns);
@@ -920,6 +1223,7 @@ procedure TfrmMain.btnClearFiltersClick(Sender: TObject);
 var
   lSelectedRoot: string;
 begin
+  ForgetStatusMessage;
   FlushRepoView;
   lSelectedRoot := SelectedRepoRoot;
   cboTargetName.Text := '';
@@ -980,15 +1284,111 @@ begin
     cboStatusFilter.ItemIndex := 0;
   UpdateSearchFilterCaption(fRepoListModel.VisibleCount, fRepoListModel.Count,
     fRepoListModel.Count > 0);
-  if (fRepoListModel.Count > 0) and (fRepoListModel.VisibleCount = 0) then
+  UpdateEmptyListMessage;
+end;
+
+function TfrmMain.EmptyListCause: TEmptyListCause;
+begin
+  if fRepoListModel.VisibleCount > 0 then
+    Exit(TEmptyListCause.elcNone);
+  if fRepoListModel.Count > 0 then
+    Exit(TEmptyListCause.elcAllHidden);
+  // Startup and a running job can still add rows, so they say nothing yet.
+  if fCacheLoading or (fScanThread <> nil) then
+    Exit(TEmptyListCause.elcNone);
+  if Length(SelectedFolderRoots(FolderPane.Rules)) = 0 then
+    Result := TEmptyListCause.elcNoFolderIncluded
+  else
+    Result := TEmptyListCause.elcNoRepositoriesKnown;
+end;
+
+function TfrmMain.EmptyListText(const aCause: TEmptyListCause): string;
+var
+  lNotAnalyzed: Integer;
+begin
+  case aCause of
+    TEmptyListCause.elcNoFolderIncluded:
+      Result := rsEmptyNoFolderIncluded;
+    TEmptyListCause.elcNoRepositoriesKnown:
+      Result := rsEmptyNoRepositoriesKnown;
+    TEmptyListCause.elcAllHidden:
+      begin
+        lNotAnalyzed := fRepoListModel.FilterCount(TRepoListFilter(Ord(TRepoFilter.rfNotAnalyzed)));
+        if lNotAnalyzed > 0 then
+          Result := rsNoMatchingPrefix + ' ' + Format(rsNotAnalyzedEmpty, [lNotAnalyzed])
+        else
+          Result := rsNoMatchingPrefix + ' ' + rsNoMatchingRepositories;
+      end;
+  else
+    Result := '';
+  end;
+end;
+
+// The one owner of the empty-list advice: the message in the list area and its copy in the status bar change together
+// on every transition (folders, filters, exclusions, rows arriving, a job starting or ending).
+procedure TfrmMain.UpdateEmptyListMessage;
+var
+  lCause: TEmptyListCause;
+  lText: string;
+  lVisible: Boolean;
+begin
+  if fShuttingDown or (fRepoListModel = nil) then
+    Exit;
+  lCause := EmptyListCause;
+  lVisible := lCause <> TEmptyListCause.elcNone;
+  lText := '';
+  if lVisible then
   begin
-    if lCounts[TRepoFilter.rfNotAnalyzed] > 0 then
-      UpdateStatusText(rsNoMatchingPrefix + ' ' + Format(rsNotAnalyzedEmpty, [lCounts[TRepoFilter.rfNotAnalyzed]]))
-    else
-      UpdateStatusText(rsNoMatchingPrefix + ' ' + rsNoMatchingRepositories);
-  end else if stsMain.SimpleText.StartsWith(rsNoMatchingPrefix) then
-    UpdateStatusText(Format(rsVisibleRepositoryCount,
-      [fRepoListModel.VisibleCount, fRepoListModel.Count]));
+    lText := EmptyListText(lCause);
+    if string(lblEmptyList.Caption) <> lText then
+    begin
+      lblEmptyList.Caption := lText;
+      FitEmptyListMessage;
+    end;
+  end;
+  if lblEmptyList.Visible <> lVisible then
+  begin
+    // A hidden control cannot keep focus; hand it to the list the message described.
+    if (not lVisible) and (ActiveControl = lblEmptyList) then
+      FocusIfPossible(RepoTree);
+    lblEmptyList.TabStop := lVisible;
+    lblEmptyList.Visible := lVisible;
+    if lVisible then
+      FitEmptyListMessage;
+  end;
+  if StatusJobActive then
+    fStatusAdvice := ''
+  else
+    fStatusAdvice := lText;
+  ShowStatus;
+end;
+
+procedure TfrmMain.FitEmptyListMessage;
+var
+  lBitmap: TBitmap;
+  lRect: TRect;
+  lText: string;
+begin
+  lText := string(lblEmptyList.Caption);
+  if (lText = '') or (lblEmptyList.Width <= 0) then
+    Exit;
+  lBitmap := TBitmap.Create;
+  try
+    lBitmap.Canvas.Font.Assign(lblEmptyList.Font);
+    lRect := Rect(0, 0, lblEmptyList.Width, 0);
+    DrawText(lBitmap.Canvas.Handle, PChar(lText), Length(lText), lRect,
+      DT_CALCRECT or DT_WORDBREAK or DT_NOPREFIX);
+  finally
+    lBitmap.Free;
+  end;
+  if lblEmptyList.Height <> lRect.Height + 4 then
+    lblEmptyList.Height := lRect.Height + 4;
+end;
+
+procedure TfrmMain.pnlRepoAreaResize(aSender: TObject);
+begin
+  if lblEmptyList.Visible then
+    FitEmptyListMessage;
 end;
 
 procedure TfrmMain.UpdateBulkActionButtons;
@@ -1003,6 +1403,7 @@ begin
     not lBlocked;
   btnPushVisible.Enabled := fRepoListModel.HasVisibleAction(TRepoListAction.rlaPush) and
     not lBlocked;
+  UpdateEmptyListMessage;
 end;
 
 procedure TfrmMain.CopyTextToClipboard(const aText: string);
@@ -1049,7 +1450,6 @@ procedure TfrmMain.RunBulkAction(const aAction: TRepoAction);
 var
   lActionName: string;
   lDone: Integer;
-  lError: string;
   lEvent: TUiEvent;
   i: Integer;
   lMaxThreads: Integer;
@@ -1061,11 +1461,8 @@ var
 begin
   if fShuttingDown or RepositoryJobBlocked then
     Exit;
-  if not ReadSettingsFromUi(lError) then
-  begin
-    MessageDlg(rsInvalidInput + lError, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   fSettings.Save;
   case aAction of
     TRepoAction.raPull:
@@ -1172,7 +1569,7 @@ begin
   BulkAnimation.Visible := False;
   if aScanning then
   begin
-    lblScanActivity.Caption := fOperationCaption;
+    lblScanActivity.Caption := BuildOperationProgressText;
     ScanAnimation.Animation.Loop := True;
     ScanAnimation.Animation.Enabled := True;
     ScanAnimation.Animation.Start;
@@ -1196,6 +1593,24 @@ begin
   end else begin
     UpdateBulkActionButtons;
   end;
+end;
+
+function TfrmMain.BuildOperationProgressText: string;
+begin
+  if fOperationKind = TRepositoryOperationKind.rokDiscovery then
+    Exit(Format(rsDiscoveryProgressFmt, [fDiscoveryFound]));
+  Result := Format(rsAnalysisProgressFmt, [fJobDone, fJobTotal]);
+  if fJobFailed > 0 then
+    Result := Result + Format(rsFailedSuffixFmt, [fJobFailed]);
+end;
+
+procedure TfrmMain.ShowJobProgress(const aText: string);
+begin
+  // Plain text a screen reader reads on demand; unchanged text is not set again.
+  if lblScanActivity.Caption <> aText then
+    lblScanActivity.Caption := aText;
+  if fStatusMessage <> aText then
+    UpdateStatusText(aText);
 end;
 
 procedure TfrmMain.SetBulkActionState(const aRunning: Boolean);
@@ -1602,7 +2017,6 @@ begin
           fBulkActionName := RepoActionName(aEvent.ActionTag);
           fBulkActionTotal := aEvent.ProgressMax;
           SetBulkActionState(True);
-          lblScanActivity.Caption := aEvent.Text;
         end;
         pbProgress.Visible := True;
         if aEvent.ProgressMode = TProgressMode.pmIndeterminate then
@@ -1613,10 +2027,15 @@ begin
           pbProgress.Max := aEvent.ProgressMax;
           pbProgress.Position := aEvent.ProgressValue;
         end;
-        if aEvent.Text <> '' then
-          UpdateStatusText(aEvent.Text)
-        else if aEvent.Generation <> 0 then
-          UpdateStatusText(fOperationCaption)
+        if aEvent.Generation <> 0 then
+        begin
+          // Only analysis reports a determinate start; discovery keeps the marquee.
+          fOperationKind := TRepositoryOperationKind.rokAnalysis;
+          fJobTotal := aEvent.ProgressMax;
+          fJobDone := aEvent.ProgressValue;
+          ShowJobProgress(BuildOperationProgressText);
+        end else if aEvent.Text <> '' then
+          ShowJobProgress(aEvent.Text)
         else
           UpdateStatusText(rsStatusScanning);
       end;
@@ -1624,10 +2043,16 @@ begin
       begin
         if pbProgress.Style = pbstNormal then
           pbProgress.Position := aEvent.ProgressValue;
-        if aEvent.Text <> '' then
+        if aEvent.Generation <> 0 then
         begin
-          lblScanActivity.Caption := aEvent.Text;
-          UpdateStatusText(aEvent.Text);
+          fJobDone := aEvent.ProgressValue;
+          ShowJobProgress(BuildOperationProgressText);
+        end else if aEvent.Text <> '' then
+        begin
+          if fBulkResults.Count > 0 then
+            ShowJobProgress(aEvent.Text + Format(rsFailedSuffixFmt, [fBulkResults.Count]))
+          else
+            ShowJobProgress(aEvent.Text);
         end;
       end;
     TUiEventKind.uekProgressEnd:
@@ -1652,10 +2077,27 @@ begin
         end else if aEvent.Text <> '' then
           UpdateStatusText(aEvent.Text);
       end;
-    TUiEventKind.uekRepoWaiting, TUiEventKind.uekDiscoveryFound:
+    TUiEventKind.uekRepoWaiting:
       AddWaitingRepo(aEvent.RepoRoot);
+    TUiEventKind.uekDiscoveryFound:
+      begin
+        AddWaitingRepo(aEvent.RepoRoot);
+        if (aEvent.Generation <> 0) and (fOperationKind = TRepositoryOperationKind.rokDiscovery) then
+        begin
+          Inc(fDiscoveryFound);
+          ShowJobProgress(BuildOperationProgressText);
+        end;
+      end;
     TUiEventKind.uekRepoResult:
-      AddRepoPanel(aEvent.RepoStatus);
+      begin
+        AddRepoPanel(aEvent.RepoStatus);
+        if (aEvent.Generation <> 0) and (fOperationKind = TRepositoryOperationKind.rokAnalysis) and
+          aEvent.RepoStatus.ScanFailed then
+        begin
+          Inc(fJobFailed);
+          ShowJobProgress(BuildOperationProgressText);
+        end;
+      end;
     TUiEventKind.uekAnalysisFinished:
       HandleRepositoryOperationFinished(aEvent);
     TUiEventKind.uekDiscoveryFinished:
@@ -1804,15 +2246,11 @@ end;
 procedure TfrmMain.StartAnalysis(const aRoots: TArray<string>);
 var
   lRequest: TRepositoryOperationRequest;
-  lError: string;
 begin
   if RepositoryJobBlocked or (Length(aRoots) = 0) then
     Exit;
-  if not ReadSettingsFromUi(lError) then
-  begin
-    MessageDlg(rsInvalidInput + lError, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   fSettings.Save;
   lRequest := Default(TRepositoryOperationRequest);
   lRequest.Kind := TRepositoryOperationKind.rokAnalysis;
@@ -1864,6 +2302,7 @@ var
   lRequest: TRepositoryOperationRequest;
   lGeneration: Int64;
   lCancelToken: iCancelToken;
+  lLogText: string;
 begin
   if RepositoryJobBlocked then
     Exit;
@@ -1875,20 +2314,27 @@ begin
   Inc(fScanGeneration);
   lGeneration := fScanGeneration;
   fOperationTerminalReceived := False;
-  if lRequest.Kind = TRepositoryOperationKind.rokDiscovery then
-    fOperationCaption := rsScanActivity
-  else
-    fOperationCaption := rsAnalyzeActivity;
+  fOperationKind := lRequest.Kind;
+  fJobTotal := Length(lRequest.Analysis.RepoRoots);
+  fJobDone := 0;
+  fJobFailed := 0;
+  fDiscoveryFound := 0;
   fMaxUiBatchMilliseconds := 0;
   fUiMetricsPending := True;
   fQueue.ResetPeakCount;
   lCancelToken := TCancelToken.Create;
   fCancelToken := lCancelToken;
   SetScanningState(True);
-  UpdateStatusText(fOperationCaption);
+  UpdateStatusText(BuildOperationProgressText);
   pbProgress.Visible := True;
   pbProgress.Style := pbstMarquee;
-  QueueLog(cLogScanStarted);
+  // The start line belongs in the log only; the status bar keeps the job caption.
+  if lRequest.Kind = TRepositoryOperationKind.rokDiscovery then
+    lLogText := cLogDiscoveryStarted
+  else
+    lLogText := Format(cLogAnalysisStarted, [Length(lRequest.Analysis.RepoRoots)]);
+  maxLog.Info(lLogText);
+  memLog.Lines.Add(lLogText);
   fScanThread := TThread.CreateAnonymousThread(
     procedure
     var
@@ -2375,11 +2821,11 @@ begin
   if aAction = TRepoAction.raCommit then
   begin
     lError := '';
+    // The modal dialog already blocks the list; the flag only keeps jobs from starting.
+    // Disabling the focused list would move focus to the window and make the screen
+    // reader speak the window title around the dialog.
     fCommitDialogOpen := True;
     UpdateBulkActionButtons;
-    // VCL restores the owner before ShowModal returns. Keep the list out of that
-    // implicit focus restoration until the row has the result of the commit.
-    RepoTree.Enabled := False;
     try
       lCommitted := TfrmCommitDialog.Execute(Self, fGit, aRepoRoot, lError);
       if lCommitted then
@@ -2390,11 +2836,9 @@ begin
       end;
     finally
       fCommitDialogOpen := False;
-      RepoTree.Enabled := True;
       UpdateBulkActionButtons;
       SelectRepoRoot(aRepoRoot);
-      if RepoTree.CanFocus then
-        RepoTree.SetFocus;
+      FocusIfPossible(RepoTree);
     end;
     if lCommitted then
     begin
@@ -2667,16 +3111,11 @@ begin
 end;
 
 procedure TfrmMain.btnScanClick(Sender: TObject);
-var
-  lErr: string;
 begin
   if RepositoryJobBlocked then
     Exit;
-  if not ReadSettingsFromUi(lErr) then
-  begin
-    MessageDlg(rsInvalidInput + lErr, mtWarning, [mbOK], 0);
+  if not TryReadSettingsForJob then
     Exit;
-  end;
   fSettings.Save;
   StartScan;
 end;
@@ -2725,11 +3164,97 @@ begin
   lDialog.ShowModal;
 end;
 
+procedure TfrmMain.FormKeyDown(aSender: TObject; var aKey: Word; aShift: TShiftState);
+var
+  lActive: TCustomForm;
+begin
+  // Form-level keys never act behind a modal dialog.
+  lActive := Screen.ActiveForm;
+  if (lActive <> nil) and (lActive <> Self) and (fsModal in lActive.FormState) then
+    Exit;
+  // An open filter list owns the keyboard: nothing starts, focus stays and the list stays open.
+  if FilterListOpen then
+    Exit;
+  if (aKey = VK_F5) and (aShift = []) then
+  begin
+    aKey := 0;
+    if btnAnalyzeRepos.Enabled and not RepositoryJobBlocked then
+      btnAnalyzeRepos.Click;
+  end else if (aKey = VK_F6) and ((aShift = []) or (aShift = [ssShift])) then
+  begin
+    aKey := 0;
+    MoveFocusBetweenPanes(ssShift in aShift);
+  end;
+end;
+
+function TfrmMain.FilterListOpen: Boolean;
+begin
+  Result := (cboTargetName.HandleAllocated and cboTargetName.DroppedDown) or
+    (cboStatusFilter.HandleAllocated and cboStatusFilter.DroppedDown);
+end;
+
+procedure TfrmMain.MoveFocusBetweenPanes(const aBackward: Boolean);
+var
+  lPanes: array[0..2] of TWinControl;
+  lCurrent, lNext, lStep: Integer;
+begin
+  lPanes[0] := FolderPane.FolderTree;
+  // An empty list is explained by its message, so the list pane starts there.
+  if lblEmptyList.Visible then
+    lPanes[1] := lblEmptyList
+  else
+    lPanes[1] := RepoTree;
+  lPanes[2] := cboTargetName;
+  lCurrent := -1;
+  if ActiveControl <> nil then
+  begin
+    if FolderPane.ContainsControl(ActiveControl) then
+      lCurrent := 0
+    else if (ActiveControl = RepoTree) or (ActiveControl = lblEmptyList) then
+      lCurrent := 1
+    else if pnlFilterField.ContainsControl(ActiveControl) then
+      lCurrent := 2;
+  end;
+  if aBackward then
+    lStep := Length(lPanes) - 1
+  else
+    lStep := 1;
+  if lCurrent < 0 then
+  begin
+    // From any other control, F6 starts at the Folders tree and Shift+F6 at the Search Filter.
+    if aBackward then
+      lCurrent := 0
+    else
+      lCurrent := Length(lPanes) - 1;
+  end;
+  lNext := lCurrent;
+  for var i := 1 to Length(lPanes) do
+  begin
+    lNext := (lNext + lStep) mod Length(lPanes);
+    if lPanes[lNext].CanFocus then
+    begin
+      ActiveControl := lPanes[lNext];
+      Exit;
+    end;
+  end;
+end;
+
 procedure TfrmMain.btnSettingsClick(Sender: TObject);
 begin
-  pnlSettingsDrawer.Visible := not pnlSettingsDrawer.Visible;
+  // Closing Settings reports an invalid value instead of keeping it silently.
+  if pnlSettingsDrawer.Visible and not ValidateAllSettingFields then
+    Exit;
+  // The user's command moves focus: into the drawer it opens, or back to the button before the drawer hides, so
+  // focus never falls back to the window.
   if pnlSettingsDrawer.Visible then
+  begin
+    FocusIfPossible(btnSettings);
+    pnlSettingsDrawer.Visible := False;
+  end else begin
+    pnlSettingsDrawer.Visible := True;
     pnlSettingsDrawer.BringToFront;
+    FocusIfPossible(edtMaxDepth);
+  end;
 end;
 
 procedure TfrmMain.btnShowLogClick(Sender: TObject);
@@ -2777,9 +3302,9 @@ begin
   if fUiMetricsPending and (fScanThread = nil) and not lResult.HasMore then
   begin
     fUiMetricsPending := False;
+    // Internal measurement: debug log only, never the user's log drawer.
     lMetrics := Format(cLogUiMetrics, [fQueue.PeakCount, fMaxUiBatchMilliseconds]);
-    memLog.Lines.Add(lMetrics);
-    maxLog.Info(lMetrics);
+    maxLog.Debug(lMetrics);
   end;
   CleanupFinishedActionThreads;
   FinishRepositoryOperation;

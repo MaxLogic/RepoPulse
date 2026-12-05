@@ -26,6 +26,7 @@ uses
   URepositoryExclusionsDialog in '..\src\URepositoryExclusionsDialog.pas' {RepositoryExclusionsDialog},
   UScanPathsDialog in '..\src\UScanPathsDialog.pas' {frmScanPathsDialog},
   UStatusFilterHelp in '..\src\UStatusFilterHelp.pas' {frmStatusFilterHelp},
+  AccessibilityAnnotations in '..\src\AccessibilityAnnotations.pas',
   UCommitDialog in '..\src\UCommitDialog.pas' {frmCommitDialog},
   UTextDetailsDialog in '..\src\UTextDetailsDialog.pas' {frmTextDetailsDialog},
   UTortoiseGit in '..\src\UTortoiseGit.pas',

@@ -2,19 +2,23 @@ object frmMain: TfrmMain
   Left = 0
   Top = 0
   CustomHint = BalloonHint
-  Caption = 'RepoPulse - Scan Git Repos'
+  Caption = 'RepoPulse'
   ClientHeight = 720
   ClientWidth = 1338
   Color = clWindow
+  Constraints.MinHeight = 520
+  Constraints.MinWidth = 736
   Font.Charset = DEFAULT_CHARSET
   Font.Color = clWindowText
   Font.Height = -13
   Font.Name = 'Segoe UI'
   Font.Style = []
   Position = poScreenCenter
+  KeyPreview = True
   ShowHint = True
   OnCreate = FormCreate
   OnDestroy = FormDestroy
+  OnKeyDown = FormKeyDown
   TextHeight = 17
   object pnlToolbar: TPanel
     Left = 0
@@ -138,7 +142,7 @@ object frmMain: TfrmMain
           Width = 208
           Height = 17
           AutoSize = False
-          Caption = 'Status Filter'
+          Caption = 'S&tatus Filter'
           FocusControl = cboStatusFilter
           TabOrder = 1
         end
@@ -173,7 +177,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Settings'
+          Caption = '&Settings'
           ImageIndex = 3
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -189,7 +193,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Push all'
+          Caption = 'Pus&h all'
           ImageIndex = 2
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -205,7 +209,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Pull all'
+          Caption = '&Pull all'
           ImageIndex = 1
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -221,7 +225,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Analyze Repos'
+          Caption = '&Analyze Repos'
           Enabled = False
           TabOrder = 1
           OnClick = btnAnalyzeReposClick
@@ -236,7 +240,7 @@ object frmMain: TfrmMain
           Margins.Top = 4
           Margins.Bottom = 4
           Align = alRight
-          Caption = 'Update Repo list'
+          Caption = '&Update Repo list'
           ImageIndex = 0
           ImageMargins.Left = 8
           Images = ButtonImages
@@ -246,32 +250,18 @@ object frmMain: TfrmMain
       end
     end
   end
-  object pbProgress: TProgressBar
-    AlignWithMargins = True
-    Left = 12
-    Top = 72
-    Width = 1314
-    Height = 10
-    Margins.Left = 12
-    Margins.Top = 4
-    Margins.Right = 12
-    Margins.Bottom = 0
-    Align = alTop
-    TabOrder = 6
-    Visible = False
-  end
   object ActivityPanel: TPanel
     Left = 0
-    Top = 82
+    Top = 68
     Width = 1338
-    Height = 168
+    Height = 40
     Align = alTop
     BevelOuter = bvNone
     Color = clBtnFace
     Padding.Left = 16
-    Padding.Top = 16
+    Padding.Top = 4
     Padding.Right = 16
-    Padding.Bottom = 16
+    Padding.Bottom = 4
     ParentBackground = False
     Font.Charset = DEFAULT_CHARSET
     Font.Color = clBtnText
@@ -284,12 +274,12 @@ object frmMain: TfrmMain
     object ScanAnimation: TSkAnimatedImage
       AlignWithMargins = True
       Left = 16
-      Top = 16
-      Width = 128
-      Height = 136
+      Top = 4
+      Width = 32
+      Height = 32
       Margins.Left = 0
       Margins.Top = 0
-      Margins.Right = 16
+      Margins.Right = 12
       Margins.Bottom = 0
       Align = alLeft
       Visible = False
@@ -2038,12 +2028,12 @@ object frmMain: TfrmMain
     object BulkAnimation: TSkAnimatedImage
       AlignWithMargins = True
       Left = 16
-      Top = 16
-      Width = 128
-      Height = 136
+      Top = 4
+      Width = 32
+      Height = 32
       Margins.Left = 0
       Margins.Top = 0
-      Margins.Right = 16
+      Margins.Right = 12
       Margins.Bottom = 0
       Align = alLeft
       Visible = False
@@ -2137,22 +2127,36 @@ object frmMain: TfrmMain
         226970223A302C226F70223A33332C227374223A302C22626D223A307D5D2C22
         6D61726B657273223A5B5D7D}
     end
+    object pbProgress: TProgressBar
+      AlignWithMargins = True
+      Left = 1082
+      Top = 15
+      Width = 240
+      Height = 10
+      Margins.Left = 12
+      Margins.Top = 11
+      Margins.Right = 0
+      Margins.Bottom = 11
+      Align = alRight
+      TabOrder = 1
+      Visible = False
+    end
     object lblScanActivity: TStaticText
       AlignWithMargins = True
-      Left = 80
-      Top = 8
-      Width = 1246
-      Height = 56
-      Margins.Left = 12
-      Margins.Top = 0
+      Left = 60
+      Top = 10
+      Width = 1010
+      Height = 24
+      Margins.Left = 0
+      Margins.Top = 6
       Margins.Right = 0
       Margins.Bottom = 0
       Align = alClient
       AutoSize = False
-      Caption = 'Scanning repositories...'
+      Caption = 'Analyzing repositories'
       Font.Charset = DEFAULT_CHARSET
       Font.Color = clBtnText
-      Font.Height = -16
+      Font.Height = -14
       Font.Name = 'Segoe UI'
       Font.Style = [fsBold]
       ParentFont = False
@@ -2169,7 +2173,7 @@ object frmMain: TfrmMain
     BevelOuter = bvNone
     Color = clWindow
     ParentBackground = False
-    TabOrder = 3
+    TabOrder = 4
     Visible = False
     object memLog: TMemo
       Left = 0
@@ -2207,7 +2211,7 @@ object frmMain: TfrmMain
     Font.Name = 'Segoe UI'
     Font.Style = []
     ParentFont = False
-    TabOrder = 4
+    TabOrder = 5
     OnDblClick = pnlStatusDblClick
     object btnShowLog: TButton
       AlignWithMargins = True
@@ -2220,7 +2224,7 @@ object frmMain: TfrmMain
       Margins.Right = 4
       Margins.Bottom = 0
       Align = alRight
-      Caption = 'Show log'
+      Caption = 'Show &log'
       TabOrder = 0
       OnClick = btnShowLogClick
     end
@@ -2251,7 +2255,7 @@ object frmMain: TfrmMain
       Margins.Right = 4
       Margins.Bottom = 0
       Align = alRight
-      Caption = 'Clear fil&ters'
+      Caption = 'Clear f&ilters'
       Hint = 'Clear search and status filters. Open Exclusions to change hidden repositories.'
       ShowHint = True
       TabOrder = 1
@@ -2271,7 +2275,7 @@ object frmMain: TfrmMain
     Padding.Right = 16
     Padding.Bottom = 16
     ParentBackground = False
-    TabOrder = 5
+    TabOrder = 1
     Visible = False
     object lblSettingsHeader: TStaticText
       AlignWithMargins = True
@@ -2322,6 +2326,7 @@ object frmMain: TfrmMain
           Width = 96
           Height = 25
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblMaxDepth: TStaticText
           Left = 0
@@ -2329,7 +2334,8 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Max depth'
+          Caption = 'Folde&r depth for Update Repo list'
+          FocusControl = edtMaxDepth
           TabOrder = 1
         end
         object btnBrowseStart: TButton
@@ -2365,6 +2371,7 @@ object frmMain: TfrmMain
           Height = 25
           Anchors = [akLeft, akTop, akRight]
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblThrottle: TStaticText
           Left = 0
@@ -2372,7 +2379,7 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Scan &threads'
+          Caption = 'Anal&ysis threads'
           FocusControl = edtThrottle
           TabOrder = 1
         end
@@ -2399,6 +2406,7 @@ object frmMain: TfrmMain
           Height = 25
           Anchors = [akLeft, akTop, akRight]
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblActionThrottle: TStaticText
           Left = 0
@@ -2406,7 +2414,7 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Pull/Push t&hreads'
+          Caption = 'Pull a&nd Push threads'
           FocusControl = edtActionThrottle
           TabOrder = 1
         end
@@ -2416,7 +2424,7 @@ object frmMain: TfrmMain
         Left = 3
         Top = 216
         Width = 322
-        Height = 60
+        Height = 96
         Margins.Bottom = 8
         Align = alTop
         BevelOuter = bvNone
@@ -2425,7 +2433,7 @@ object frmMain: TfrmMain
         TabOrder = 3
         DesignSize = (
           322
-          60)
+          96)
         object edtCacheTtl: TEdit
           Left = 0
           Top = 24
@@ -2433,6 +2441,7 @@ object frmMain: TfrmMain
           Height = 25
           Anchors = [akLeft, akTop, akRight]
           TabOrder = 0
+          OnExit = SettingsEditExit
         end
         object lblCacheTtl: TStaticText
           Left = 0
@@ -2440,8 +2449,19 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Refresh Interval'
+          Caption = 'Fetch inter&val in seconds'
+          FocusControl = edtCacheTtl
           TabOrder = 1
+        end
+        object lblCacheTtlHelp: TStaticText
+          Left = 0
+          Top = 54
+          Width = 322
+          Height = 36
+          Anchors = [akLeft, akTop, akRight]
+          AutoSize = False
+          Caption = 'Analyze fetches a remote again when its last fetch is older than this. 0 fetches every time.'
+          TabOrder = 2
         end
       end
       object chkDebugLog: TCheckBox
@@ -2452,7 +2472,7 @@ object frmMain: TfrmMain
         Height = 21
         Margins.Bottom = 8
         Align = alTop
-        Caption = 'Debug log'
+        Caption = 'De&bug log'
         TabOrder = 4
       end
       object pnlDebugPathField: TPanel
@@ -2484,7 +2504,8 @@ object frmMain: TfrmMain
           Width = 322
           Height = 17
           AutoSize = False
-          Caption = 'Debug log path'
+          Caption = 'Debu&g log path'
+          FocusControl = edtDebugLogPath
           TabOrder = 1
         end
       end
@@ -2497,7 +2518,7 @@ object frmMain: TfrmMain
     Height = 330
     Align = alLeft
     Constraints.MinWidth = 160
-    TabOrder = 1
+    TabOrder = 2
   end
   object FolderSplitter: TSplitter
     Left = 260
@@ -2508,44 +2529,72 @@ object frmMain: TfrmMain
     MinSize = 160
     ResizeStyle = rsUpdate
   end
-  object RepoTree: TVirtualStringTree
+  object pnlRepoArea: TPanel
     Left = 266
-    Top = 154
+    Top = 108
     Width = 712
-    Height = 330
-    AccessibleName = 'Repositories'
+    Height = 376
     Align = alClient
-    BevelInner = bvNone
     BevelOuter = bvNone
-    BorderStyle = bsNone
-    DefaultNodeHeight = 72
-    Header.AutoSizeIndex = 0
-    Header.Height = 17
-    Header.MainColumn = 0
-    Header.Options = [hoAutoResize, hoColumnResize]
-    HintMode = hmTooltip
-    ParentShowHint = False
-    PopupMenu = pmRepoActions
-    ShowHint = True
-    TabOrder = 2
-    TreeOptions.AutoOptions = [toAutoDropExpand, toAutoTristateTracking, toAutoScrollOnExpand, toAutoDeleteMovedNodes, toAutoSort, toAutoHideButtons]
-    TreeOptions.MiscOptions = [toFullRepaintOnResize, toInitOnSave, toToggleOnDblClick, toWheelPanning]
-    TreeOptions.PaintOptions = [toHideFocusRect, toShowDropmark, toThemeAware]
-    TreeOptions.SelectionOptions = [toFullRowSelect]
-    OnAfterCellPaint = RepoTreeAfterCellPaint
-    OnGetText = RepoTreeGetText
-    OnKeyDown = RepoTreeKeyDown
-    OnMouseDown = RepoTreeMouseDown
-    OnMouseLeave = RepoTreeMouseLeave
-    OnMouseMove = RepoTreeMouseMove
-    OnMouseUp = RepoTreeMouseUp
-    OnPaintText = RepoTreePaintText
-    Columns = <
-      item
-        Position = 0
-        Text = 'Repository'
-        Width = 974
-      end>
+    Color = clWindow
+    ParentBackground = False
+    ShowCaption = False
+    TabOrder = 3
+    OnResize = pnlRepoAreaResize
+    object lblEmptyList: TStaticText
+      AlignWithMargins = True
+      Left = 16
+      Top = 12
+      Width = 680
+      Height = 40
+      Margins.Left = 16
+      Margins.Top = 12
+      Margins.Right = 16
+      Margins.Bottom = 8
+      Align = alTop
+      AutoSize = False
+      TabOrder = 0
+      Visible = False
+    end
+    object RepoTree: TVirtualStringTree
+      Left = 0
+      Top = 0
+      Width = 712
+      Height = 376
+      AccessibleName = 'Repositories'
+      Align = alClient
+      BevelInner = bvNone
+      BevelOuter = bvNone
+      BorderStyle = bsNone
+      DefaultNodeHeight = 72
+      Header.AutoSizeIndex = 0
+      Header.Height = 17
+      Header.MainColumn = 0
+      Header.Options = [hoAutoResize, hoColumnResize]
+      HintMode = hmTooltip
+      ParentShowHint = False
+      PopupMenu = pmRepoActions
+      ShowHint = True
+      TabOrder = 1
+      TreeOptions.AutoOptions = [toAutoDropExpand, toAutoTristateTracking, toAutoScrollOnExpand, toAutoDeleteMovedNodes, toAutoSort, toAutoHideButtons]
+      TreeOptions.MiscOptions = [toFullRepaintOnResize, toInitOnSave, toToggleOnDblClick, toWheelPanning]
+      TreeOptions.PaintOptions = [toHideFocusRect, toShowDropmark, toThemeAware]
+      TreeOptions.SelectionOptions = [toFullRowSelect]
+      OnAfterCellPaint = RepoTreeAfterCellPaint
+      OnGetText = RepoTreeGetText
+      OnKeyDown = RepoTreeKeyDown
+      OnMouseDown = RepoTreeMouseDown
+      OnMouseLeave = RepoTreeMouseLeave
+      OnMouseMove = RepoTreeMouseMove
+      OnMouseUp = RepoTreeMouseUp
+      OnPaintText = RepoTreePaintText
+      Columns = <
+        item
+          Position = 0
+          Text = 'Repository'
+          Width = 974
+        end>
+    end
   end
   object ButtonImages: TVirtualImageList
     AutoFill = True
@@ -2678,7 +2727,7 @@ object frmMain: TfrmMain
       OnClick = RepoMenuClick
     end
     object miRepoLastScanError: TMenuItem
-      Caption = 'Show last Sca&n error...'
+      Caption = 'Show last A&nalysis error...'
       Visible = False
       OnClick = RepoMenuClick
     end

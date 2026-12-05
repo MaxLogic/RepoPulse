@@ -12,6 +12,7 @@ uses
   TestBoundedParallel in '..\tests\TestBoundedParallel.pas',
   TestBulkActionResults in '..\tests\TestBulkActionResults.pas',
   TestCommitDialog in '..\tests\TestCommitDialog.pas',
+  AccessibilityAnnotations in '..\src\AccessibilityAnnotations.pas',
   UCommitDialog in '..\src\UCommitDialog.pas' {frmCommitDialog},
   TestGitParsing in '..\tests\TestGitParsing.pas',
   TestFolderSelection in '..\tests\TestFolderSelection.pas',

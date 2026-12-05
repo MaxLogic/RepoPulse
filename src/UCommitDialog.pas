@@ -66,9 +66,10 @@ implementation
 
 uses
   System.Generics.Collections, System.SysUtils,
-  System.Win.ComObj, // initialises COM for the hint annotation
 
-  Winapi.ActiveX, Winapi.OleAcc, Winapi.Windows;
+  Winapi.OleAcc, Winapi.Windows,
+
+  AccessibilityAnnotations;
 
 {$R *.dfm}
 
@@ -90,22 +91,6 @@ resourcestring
   rsConflicted = 'conflicted';
 
 type
-  // The oleacc.h layout up to ClearHwndProps; Winapi.OleAcc declares a marshalling stand-in instead of HWND.
-  IHintAnnotation = interface(IUnknown)
-    ['{6E26E776-04F0-495D-80E4-3330352E3169}']
-    function SetPropValue(aIdString: PByte; aIdStringLength: DWORD; aProp: TGUID; aValue: TVarData): HResult;
-      stdcall;
-    function SetPropServer(aIdString: PByte; aIdStringLength: DWORD; aProps: PGUID; aCount: Integer;
-      const aServer: IUnknown; aScope: Integer): HResult; stdcall;
-    function ClearProps(aIdString: PByte; aIdStringLength: DWORD; aProps: PGUID; aCount: Integer): HResult; stdcall;
-    function SetHwndProp(aWindow: HWND; aObject, aChild: DWORD; aProp: TGUID; aValue: TVarData): HResult; stdcall;
-    function SetHwndPropStr(aWindow: HWND; aObject, aChild: DWORD; aProp: TGUID; aValue: PWideChar): HResult;
-      stdcall;
-    function SetHwndPropServer(aWindow: HWND; aObject, aChild: DWORD; aProps: PGUID; aCount: Integer;
-      const aServer: IUnknown; aScope: Integer): HResult; stdcall;
-    function ClearHwndProps(aWindow: HWND; aObject, aChild: DWORD; aProps: PGUID; aCount: Integer): HResult; stdcall;
-  end;
-
   // Runs the selective commit away from the user-interface thread. It holds copies of everything it needs.
   TCommitWorker = class(TThread)
   private
@@ -125,31 +110,6 @@ const
   // Winapi.Windows does not declare these PeekMessage flags.
   cPeekPaint = QS_PAINT shl 16;
   cPeekInput = QS_INPUT shl 16;
-
-// Windows reports a static control as read only even while it has keyboard focus, and screen readers drop focus
-// events from objects that do not say they are focused. A state of 0 removes the correction again.
-procedure AnnotateState(aWindow: HWND; aState: Integer);
-var
-  lServices: IHintAnnotation;
-  lState: TVarData;
-  lProperty: TGUID;
-begin
-  // Without the annotation the control keeps the state Windows gives it; the dialog stays usable, so no error.
-  if Failed(CoCreateInstance(CLSID_AccPropServices, nil, CLSCTX_INPROC_SERVER, IHintAnnotation, lServices)) then
-    Exit;
-  lProperty := PROPID_ACC_STATE;
-  if aState <> 0 then
-  begin
-    lState := Default(TVarData);
-    lState.VType := varInteger;
-    lState.VInteger := aState;
-    if Succeeded(lServices.SetHwndProp(aWindow, DWORD(OBJID_CLIENT), CHILDID_SELF, lProperty, lState)) then
-      Exit;
-  end;
-  // A failed update could leave an earlier, now wrong state behind; what Windows reports is better than that.
-  // Clearing a window that has no annotation is harmless, and nothing else can be done if clearing fails too.
-  lServices.ClearHwndProps(aWindow, DWORD(OBJID_CLIENT), CHILDID_SELF, @lProperty, 1);
-end;
 
 type
   // PeekMessage returns WM_QUIT whatever the filter; a quit request is kept and posted again after the wait.

@@ -5,6 +5,16 @@ All notable user-visible changes to this project will be documented in this file
 ## [Unreleased]
 
 ### Added
+- The repository menu offers **Commit...**, which opens a commit dialog with a checkbox for each changed file and a multiline message. Unchecked changes stay as they are. After a commit the row shows `Committed, analyzing...` until fresh status arrives, and Pull, Push and Commit wait for that status. (RP-062, RP-064)
+- The commit dialog opens on the file list with the first file selected, and Space checks or clears a file. A line below the message says what is missing before Commit is available. The buttons show that a commit is running, a renamed file reads its new name first, and a rejected pre-commit hook leaves the repository and the dialog usable. (RP-074)
+- In the commit dialog, Tab reaches the line that explains why Commit is unavailable. While a commit runs, focus stays on a visible `Committing...` line. The line no longer clips at larger scaling, and a commit with no file checked reports `Check at least one file.` (RP-080)
+- The commit dialog keeps answering the screen reader while a commit runs, for example behind a slow pre-commit hook, and keys typed during the commit are discarded. (RP-081)
+- Folders pane: nodes below a root show only the folder name (root nodes keep the full path), and Ctrl+C or the **Copy path** popup item copies the full path. (RP-059)
+- Added a **Not analyzed** status filter with a count. The Status Filter defaults to All, saved filter choices keep their meaning, and an empty filter that hides repositories waiting for analysis says what to do. (RP-066)
+- When the repository list is empty, the list area says why and what to do next: no folder is included, no repository is known yet, or the filters hide every known repository. The advice names the keys, for example `Update Repo list (Alt+U)` and `Analyze Repos (F5)`. The same text appears in the status bar, and Tab and F6 reach it while it is shown. (RP-069)
+- Screen readers name the two `?` buttons **Search Filter help** and **Status Filter help**; their visible caption stays `?`. (RP-082)
+- Opening Settings moves focus to its first field and closing it returns focus to the Settings button. While Settings is open, Tab from the Settings button reaches its fields before the list and the status bar. (RP-082)
+- F5 runs Analyze Repos. F6 and Shift+F6 move between the Folders pane, the repository list and Search Filter. Every command and field of the main window and the Settings drawer has its own Alt key, and the repository menu has explicit access keys, for example C for Commit. (RP-070, RP-075)
 - Added Update Repo list here to the folder popup for one-off discovery without changing folder checkboxes or filters. (T-043)
 - Added a persistent checkbox Folders pane with inherited selection, mixed states, background folder expansion, and restored layout. (T-040)
 - Added live repository search and persistent folder-name/full-path exclusion globs, with a preview before Apply. Hidden repositories remain available when filters are cleared. (T-039)
@@ -22,6 +32,19 @@ All notable user-visible changes to this project will be documented in this file
 - Search Filter now has keyboard access, inline syntax help, and a matched-versus-discovered repository count. (T-021)
 
 ### Changed
+- One vocabulary throughout the window, menus, help and messages: **Update Repo list** finds repositories and **Analyze** reads their Git state. The `Scan failed` badge and filter are now `Analysis failed`. Settings fields are named **Folder depth for Update Repo list**, **Analysis threads**, **Pull and Push threads** and **Fetch interval in seconds** (with a line explaining it). Saved settings keep their meaning. (RP-070)
+- An invalid Settings value is named in a message, focus moves to that field, and the stored value stays unchanged. (RP-070)
+- Analysis, Update Repo list, Pull all and Push all show a slim progress strip with a small animation. Its caption counts progress, for example `Analyzing 3 of 8 repositories, 2 failed` or `Updating repository list: 4 found`, and the status bar shows the same text. Nothing is announced per step. (RP-068)
+- The log records when Update Repo list and Analysis start; UI timing figures go to the debug log only. (RP-068, RP-070)
+- When the window is too narrow for one toolbar row, the command buttons move to a second row. The window has a minimum size at which every toolbar control stays visible. (RP-077)
+- Push is offered only for a repository that is ahead, not behind, and tracks an upstream branch with the same name; uncommitted changes alone no longer enable it. Pull is no longer offered for diverged repositories or branches without an upstream. (RP-061)
+- Safe pull is labelled `Safe pull: no local changes and behind` and no longer lists branches that track no upstream. (RP-061, RP-075)
+- Diverged repositories show one `Diverged: N ahead, M behind` badge, also in the screen-reader row text. A failed fetch keeps the Diverged, Behind or Ahead badge beside `Fetch failed`. (RP-061)
+- The Realign confirmation states how many local commits are discarded and whether uncommitted changes are lost. Realign reads the repository again before resetting and resets nothing if it or the remote branch changed, or if an untracked file would be overwritten. (RP-061)
+- The synchronized badge is now `Up to date`. Branches without a tracking upstream show `No upstream`, name the branch they are compared with, and do not offer Realign; Realign is also not offered for ahead-only tracked branches. Cached rows keep their tracking status. (RP-075)
+- Screen readers read the repository folder name and its problems first, then branch, parent folder and last analysis time. (RP-067)
+- Clear filters keeps repository exclusions, and the Exclusions button shows how many patterns are active. (RP-065)
+- Buttons are standard Windows buttons, readable in contrast themes in every state. This replaces the `TBitBtn` note of T-019. (RP-060)
 - Repository rows now announce the short display path and elapsed analysis age in minutes, hours, days, months, or years, without the absolute path or a cached tag. Ctrl+C copies the full path. The row popup offers Pull and Push when current repository state permits them. (T-044)
 - The application and test runner now use FastMM5 with its default allocation strategy. (T-052)
 - Split Scan into Update Repo list for discovery and Analyze Repos for the visible snapshot captured at invocation. Analyze this repo checks one selected repository through the same analyzer; filtering does not erase inventory or alter a running analysis scope. (T-041, T-042)
@@ -46,6 +69,12 @@ All notable user-visible changes to this project will be documented in this file
 - Individual Pull and Push failures open their full diagnostic immediately.
 
 ### Fixed
+- Text and status badges stay readable under Windows contrast themes, ordinary themes and on selected rows. The Update Repo list and Settings toolbar icons follow the button text colour, and Pull and Push icons do so under a contrast theme. (RP-060)
+- The repository list stays enabled and keeps focus while the commit dialog is open, and it has focus again after the dialog closes on commit, on cancel or on failure.
+- F5, F6 and Shift+F6 do nothing while the list of Search Filter or Status Filter is open, so the open list keeps focus. (RP-070)
+- While a job runs, the status bar keeps its progress even when the filters hide every repository; the job's summary stays first when it ends, followed by the empty-list advice. The status bar and the empty-list message change together when folders, filters or exclusions change. (RP-069)
+- Toolbar commands that move to a second row on a narrow window no longer hide behind the Folders pane and the list until the next resize. (RP-077)
+- Search Filter, Status Filter and their help buttons are no longer cut off when the window is about 1044 pixels wide. (RP-077)
 - NVDA status-bar lookup now reads discovery and analysis status, including completion and error messages. (T-056)
 - Folder popup discovery now dispatches the selected native menu command before clearing its target. (T-055)
 - Folder keyboard popups now open for selected paths whose text extends beyond the visible pane. (T-054)

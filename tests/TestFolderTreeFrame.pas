@@ -992,7 +992,6 @@ begin
     Exit;
   try
     lStopwatch := TStopwatch.StartNew;
-    lAcquired := False;
     repeat
       lAcquired := OpenClipboard(lHwnd);
       if lAcquired or (lStopwatch.ElapsedMilliseconds >= 2000) then
