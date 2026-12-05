@@ -143,6 +143,7 @@ type
     [TestCase('Diverged', '3')]
     [TestCase('No upstream', '4')]
     [TestCase('Behind with relative parent and age', '5')]
+    [TestCase('Fetch failed without upstream', '6')]
     procedure RepositoryBadgeAndName_Agree(const aMode: Integer);
     [TestCase('Confirm', '0')]
     [TestCase('Cancel', '1')]
@@ -694,6 +695,14 @@ begin
         lItem.Status.UpstreamIsFallback := True;
         lExpectedBadges := '[Branch: feature][No upstream]';
         lExpectedName := 'RepoPulse. No upstream. Branch: feature. In MaxLogic';
+      end;
+    6:
+      begin
+        lItem.Status.Branch := 'feature';
+        lItem.Status.FetchFailed := True;
+        lItem.Status.UpstreamIsFallback := True;
+        lExpectedBadges := '[Branch: feature][Fetch failed][No upstream]';
+        lExpectedName := 'RepoPulse. Fetch failed. No upstream. Branch: feature. In MaxLogic';
       end;
   else
     begin

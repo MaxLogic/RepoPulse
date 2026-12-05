@@ -229,11 +229,11 @@ var
 begin
   lDivergedShown := False;
   lNoTracking := aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, '(detached)');
-  if aStatus.HasOrigin and lNoTracking and (aStatus.Upstream <> '') then
-    AddBadge(aBadges, rsBadgeNoUpstream, True);
   // A failed fetch leaves the locally computed counts valid, so their badge stays beside it.
   if aStatus.FetchFailed then
     AddBadge(aBadges, rsBadgeFetchFailed, True);
+  if aStatus.HasOrigin and lNoTracking and (aStatus.Upstream <> '') then
+    AddBadge(aBadges, rsBadgeNoUpstream, True);
   if not aStatus.HasOrigin then
     AddBadge(aBadges, rsBadgeNoOrigin, True)
   else if aStatus.Upstream = '' then
