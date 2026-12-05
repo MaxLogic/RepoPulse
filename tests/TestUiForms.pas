@@ -28,6 +28,7 @@ type
     procedure AddRepoForTest(const aRepoRoot: string);
     procedure ApplyExclusionsForTest(const aPatterns: TArray<string>);
     function SelectedRootForTest: string;
+    procedure FocusRootForTest(const aRepoRoot: string);
     function SharedCacheForTest: TRepoCache;
     function HasMutationGlyphForTest(const aStatus: TRepoStatus): Boolean;
     procedure PerformActionForTest(const aRequest: TRepoActionRequest);
@@ -359,6 +360,22 @@ begin
   finally
     lForm.Free;
   end;
+end;
+
+procedure TTestMainForm.FocusRootForTest(const aRepoRoot: string);
+var
+  lNode: PVirtualNode;
+begin
+  lNode := RepoTree.GetFirst;
+  while lNode <> nil do
+  begin
+    RepoTree.FocusedNode := lNode;
+    RepoTree.Selected[lNode] := True;
+    if SameText(SelectedRepoRoot, aRepoRoot) then
+      Exit;
+    lNode := RepoTree.GetNextSibling(lNode);
+  end;
+  Assert.Fail('Repository row is not visible: ' + aRepoRoot);
 end;
 
 function TTestMainForm.SelectedRootForTest: string;
@@ -987,6 +1004,8 @@ begin
         'Valid inventory must finish loading before action checks. Elapsed=%dms rows=%d selected=%s log=%s',
         [lWatch.ElapsedMilliseconds, lForm.RepoTree.RootNodeCount,
         lForm.SelectedRootForTest, lForm.memLog.Text]));
+      // The popup describes the focused row. Row order depends on where TEMP is, so pick the saved row.
+      lForm.FocusRootForTest(lStatus.RepoRoot);
       lForm.RepoActionsPopup(nil);
       Assert.IsFalse(lForm.btnPullVisible.Enabled, 'Cached or failed status cannot enable bulk Pull');
       Assert.IsFalse(lForm.btnPushVisible.Enabled, 'Cached or failed status cannot enable bulk Push');
@@ -1002,10 +1021,11 @@ begin
       TThread.Sleep(110);
       lForm.tmrUiTimer(nil);
       lForm.RepoActionsPopup(nil);
-      Assert.IsTrue(lForm.btnPullVisible.Enabled);
-      Assert.IsTrue(lForm.btnPushVisible.Enabled);
-      Assert.IsTrue(lForm.miRepoCommit.Enabled);
-      Assert.IsTrue(lForm.miRepoFixSubmoduleMain.Enabled);
+      Assert.AreEqual(lStatus.RepoRoot, lForm.SelectedRootForTest, 'Refresh must keep the focused row');
+      Assert.IsTrue(lForm.btnPullVisible.Enabled, 'Fresh status must enable bulk Pull');
+      Assert.IsTrue(lForm.btnPushVisible.Enabled, 'Fresh status must enable bulk Push');
+      Assert.IsTrue(lForm.miRepoCommit.Enabled, 'Fresh status must enable Commit');
+      Assert.IsTrue(lForm.miRepoFixSubmoduleMain.Enabled, 'Fresh status must enable the corrective action');
     finally
       lForm.Free;
     end;
