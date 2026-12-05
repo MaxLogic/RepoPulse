@@ -35,6 +35,8 @@ type
     function IsExcluded(const aRoot: string; const aPatterns: TArray<string>): Boolean;
     function CompareItemIndices(const aLeft, aRight: Integer): Integer;
     function HasAttentionProblem(const aStatus: TRepoStatus): Boolean;
+    class function HasPullSource(const aStatus: TRepoStatus): Boolean; static;
+    class function PushTargetsSameName(const aStatus: TRepoStatus): Boolean; static;
     procedure InsertVisibleSorted(const aItemIndex: Integer);
     function MatchesFilter(const aItem: TRepoListItem; const aFilter: TRepoListFilter): Boolean;
     procedure RebuildVisible;
@@ -404,6 +406,21 @@ begin
   Result := False;
 end;
 
+class function TRepoListModel.HasPullSource(const aStatus: TRepoStatus): Boolean;
+begin
+  // A detached head pulls from an explicit remote branch, so it needs no tracking upstream.
+  Result := SameText(aStatus.Branch, cDetachedBranch) or not aStatus.UpstreamIsFallback;
+end;
+
+class function TRepoListModel.PushTargetsSameName(const aStatus: TRepoStatus): Boolean;
+var
+  lSlashPos: Integer;
+begin
+  // Plain "git push" under the default push.default=simple refuses a differently named upstream branch.
+  lSlashPos := aStatus.Upstream.IndexOf('/');
+  Result := (lSlashPos > 0) and (aStatus.Upstream.Substring(lSlashPos + 1) = aStatus.Branch);
+end;
+
 class function TRepoListModel.AllowsAction(const aItem: TRepoListItem;
   const aAction: TRepoListAction): Boolean;
 var
@@ -415,12 +432,10 @@ begin
   lDetached := SameText(aItem.Status.Branch, cDetachedBranch);
   case aAction of
     TRepoListAction.rlaPull:
-      // A detached head pulls from an explicit remote branch, so it needs no tracking upstream.
-      Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and
-        (lDetached or not aItem.Status.UpstreamIsFallback);
+      Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and HasPullSource(aItem.Status);
     TRepoListAction.rlaPush:
       Result := (aItem.Status.Ahead > 0) and (aItem.Status.Behind = 0) and
-        (aItem.Status.Upstream <> '') and not aItem.Status.UpstreamIsFallback and not lDetached;
+        not aItem.Status.UpstreamIsFallback and not lDetached and PushTargetsSameName(aItem.Status);
   else
     Result := False;
   end;
@@ -449,7 +464,7 @@ begin
       Result := aItem.Status.UnrelatedHistory;
     TRepoListFilter.rlfReadyToPull:
       Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and
-        (not aItem.Status.IsDirty) and (not aItem.Status.UnrelatedHistory);
+        (not aItem.Status.IsDirty) and (not aItem.Status.UnrelatedHistory) and HasPullSource(aItem.Status);
     TRepoListFilter.rlfBehindOnly:
       Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and
         (not aItem.Status.UnrelatedHistory);

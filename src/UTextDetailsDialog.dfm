@@ -60,7 +60,7 @@ object frmTextDetailsDialog: TfrmTextDetailsDialog
     Padding.Right = 16
     Padding.Bottom = 10
     TabOrder = 1
-    object btnClose: TBitBtn
+    object btnClose: TButton
       Left = 616
       Top = 10
       Width = 88
@@ -71,7 +71,7 @@ object frmTextDetailsDialog: TfrmTextDetailsDialog
       ModalResult = 2
       TabOrder = 1
     end
-    object btnCopy: TBitBtn
+    object btnCopy: TButton
       AlignWithMargins = True
       Left = 517
       Top = 10

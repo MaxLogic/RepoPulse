@@ -84,7 +84,7 @@ object frmMain: TfrmMain
           FocusControl = cboTargetName
           TabOrder = 1
         end
-        object btnFilterHelp: TBitBtn
+        object btnFilterHelp: TButton
           Left = 212
           Top = 20
           Width = 28
@@ -95,7 +95,7 @@ object frmMain: TfrmMain
           TabOrder = 2
           OnClick = btnFilterHelpClick
         end
-        object btnExclusions: TBitBtn
+        object btnExclusions: TButton
           Left = 244
           Top = 20
           Width = 104
@@ -142,7 +142,7 @@ object frmMain: TfrmMain
           FocusControl = cboStatusFilter
           TabOrder = 1
         end
-        object btnStatusFilterHelp: TBitBtn
+        object btnStatusFilterHelp: TButton
           Left = 180
           Top = 20
           Width = 28
@@ -164,7 +164,7 @@ object frmMain: TfrmMain
         Color = clBtnFace
         ParentBackground = False
         TabOrder = 2
-        object btnSettings: TBitBtn
+        object btnSettings: TButton
           AlignWithMargins = True
           Left = 537
           Top = 4
@@ -175,11 +175,12 @@ object frmMain: TfrmMain
           Align = alRight
           Caption = 'Settings'
           ImageIndex = 3
+          ImageMargins.Left = 8
           Images = ButtonImages
           TabOrder = 4
           OnClick = btnSettingsClick
         end
-        object btnPushVisible: TBitBtn
+        object btnPushVisible: TButton
           AlignWithMargins = True
           Left = 445
           Top = 4
@@ -190,11 +191,12 @@ object frmMain: TfrmMain
           Align = alRight
           Caption = 'Push all'
           ImageIndex = 2
+          ImageMargins.Left = 8
           Images = ButtonImages
           TabOrder = 3
           OnClick = btnPushVisibleClick
         end
-        object btnPullVisible: TBitBtn
+        object btnPullVisible: TButton
           AlignWithMargins = True
           Left = 353
           Top = 4
@@ -205,11 +207,12 @@ object frmMain: TfrmMain
           Align = alRight
           Caption = 'Pull all'
           ImageIndex = 1
+          ImageMargins.Left = 8
           Images = ButtonImages
           TabOrder = 2
           OnClick = btnPullVisibleClick
         end
-        object btnAnalyzeRepos: TBitBtn
+        object btnAnalyzeRepos: TButton
           AlignWithMargins = True
           Left = 207
           Top = 4
@@ -223,7 +226,7 @@ object frmMain: TfrmMain
           TabOrder = 1
           OnClick = btnAnalyzeReposClick
         end
-        object btnScan: TBitBtn
+        object btnScan: TButton
           AlignWithMargins = True
           Left = 46
           Top = 4
@@ -235,6 +238,7 @@ object frmMain: TfrmMain
           Align = alRight
           Caption = 'Update Repo list'
           ImageIndex = 0
+          ImageMargins.Left = 8
           Images = ButtonImages
           TabOrder = 0
           OnClick = btnScanClick
@@ -2205,7 +2209,7 @@ object frmMain: TfrmMain
     ParentFont = False
     TabOrder = 4
     OnDblClick = pnlStatusDblClick
-    object btnShowLog: TBitBtn
+    object btnShowLog: TButton
       AlignWithMargins = True
       Left = 1216
       Top = 4
@@ -2236,7 +2240,7 @@ object frmMain: TfrmMain
       SimpleText = 'Ready'
       OnDblClick = pnlStatusDblClick
     end
-    object btnClearFilters: TBitBtn
+    object btnClearFilters: TButton
       AlignWithMargins = True
       Left = 1092
       Top = 4
@@ -2328,7 +2332,7 @@ object frmMain: TfrmMain
           Caption = 'Max depth'
           TabOrder = 1
         end
-        object btnBrowseStart: TBitBtn
+        object btnBrowseStart: TButton
           Left = 104
           Top = 24
           Width = 218

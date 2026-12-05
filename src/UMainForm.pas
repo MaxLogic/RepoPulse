@@ -6,7 +6,7 @@ uses
   System.Classes, System.DateUtils, System.Diagnostics, System.Generics.Collections, System.ImageList, System.IOUtils,
   System.Skia, System.SyncObjs, System.SysUtils, System.Types,
   Winapi.Messages, Winapi.ShellAPI, Winapi.Windows,
-  Vcl.BaseImageCollection, Vcl.Buttons, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs,
+  Vcl.BaseImageCollection, Vcl.Clipbrd, Vcl.ComCtrls, Vcl.Controls, Vcl.Dialogs,
   Vcl.ExtCtrls, Vcl.Forms, Vcl.Graphics, Vcl.ImgList, Vcl.Menus, Vcl.Skia, Vcl.StdCtrls,
   Vcl.VirtualImageList,
   AdvTypes, VirtualTrees, VirtualTrees.Accessibility,
@@ -40,6 +40,7 @@ type
     ParentRepoRoot: string;
     ParentMatchedFolders: TArray<string>;
     FetchRemote: string;
+    Realign: TRealignState;
     IsBulk: Boolean;
   end;
 
@@ -48,27 +49,27 @@ type
     pnlToolbarContent: TPanel;
     FolderPane: TFolderTreeFrame;
     FolderSplitter: TSplitter;
-    btnBrowseStart: TBitBtn;
+    btnBrowseStart: TButton;
     pnlFilterField: TPanel;
     cboTargetName: TComboBox;
     lblTargetName: TStaticText;
-    btnFilterHelp: TBitBtn;
-    btnExclusions: TBitBtn;
+    btnFilterHelp: TButton;
+    btnExclusions: TButton;
     pnlStatusFilter: TPanel;
     cboStatusFilter: TComboBox;
     lblStatusFilter: TStaticText;
-    btnStatusFilterHelp: TBitBtn;
+    btnStatusFilterHelp: TButton;
     pnlToolbarActions: TPanel;
     RepoTree: TVirtualStringTree;
     tmrUi: TTimer;
-    btnScan: TBitBtn;
-    btnAnalyzeRepos: TBitBtn;
-    btnSettings: TBitBtn;
-    btnPullVisible: TBitBtn;
-    btnPushVisible: TBitBtn;
+    btnScan: TButton;
+    btnAnalyzeRepos: TButton;
+    btnSettings: TButton;
+    btnPullVisible: TButton;
+    btnPushVisible: TButton;
     pnlStatus: TPanel;
-    btnShowLog: TBitBtn;
-    btnClearFilters: TBitBtn;
+    btnShowLog: TButton;
+    btnClearFilters: TButton;
     stsMain: TStatusBar;
     pnlLogDrawer: TPanel;
     memLog: TMemo;
@@ -156,7 +157,8 @@ type
       out aPullRect, aPushRect, aMoreRect: TRect);
     procedure PerformRepoAction(const aRequest: TRepoActionRequest);
     procedure AddWaitingRepo(const aRepoRoot: string);
-    function BuildRealignConfirmation(const aStatus: TRepoStatus): string;
+    function TryBuildRealignConfirmation(const aStatus: TRepoStatus; out aText: string;
+      out aState: TRealignState; out aError: string): Boolean;
     procedure HandleUiEvent(const aEvent: TUiEvent);
     function SelectedRepoRoot: string;
     procedure RefreshRepoTree(const aSelectionRoot: string = '');
@@ -254,6 +256,7 @@ type
     function BuildRepoActionRequest(const aAction: TRepoAction; const aRepoRoot,
       aMessage: string): TRepoActionRequest;
     procedure RunRepoAction(const aAction: TRepoAction; const aRepoRoot: string; const aMessage: string);
+    procedure StartRepoActionThread(const aRequest: TRepoActionRequest);
   end;
 
 var
@@ -383,14 +386,14 @@ const
   rsObservationYears = '%d years ago';
   rsObservationUnknown = 'at an unknown time';
   rsFixSubmoduleMissingRef = 'Cannot realign the branch because origin/main and origin/master are missing.';
-  rsFixSubmoduleConfirm = 'This will run "git fetch --prune origin", "git reset --hard %s", and "git checkout -B %s %s".'#13#10#13#10 +
-    '%s'#13#10'%s'#13#10#13#10'Continue?';
+  rsFixSubmoduleConfirm = 'This will run "git fetch --prune origin", then "git reset --hard" and ' +
+    '"git checkout -B %s" to commit %s of %s.'#13#10#13#10'%s'#13#10'%s'#13#10#13#10 +
+    'If %s or this repository differs after the fetch, nothing is reset.'#13#10#13#10'Continue?';
   rsRealignNoCommits = 'No local commits will be discarded.';
   rsRealignOneCommit = '1 local commit will be discarded.';
   rsRealignCommitsFmt = '%d local commits will be discarded.';
-  rsRealignUnknownCommits = 'The number of local commits that will be discarded could not be determined.';
   rsRealignDirty = 'Uncommitted changes will be lost.';
-  rsRealignNotDirty = 'The last analysis found no uncommitted changes.';
+  rsRealignNotDirty = 'There are no uncommitted changes to tracked files.';
 
 const
   cLogScanStarted = 'Repository operation started.';
@@ -2047,7 +2050,11 @@ begin
       lMoreRect.Bottom, 6, 6);
     aTargetCanvas.Brush.Style := bsClear;
     aTargetCanvas.TextOut(lMoreRect.Left + 9, lMoreRect.Top + 4, '...');
-    aTargetCanvas.Pen.Color := clBtnFace;
+    // A contrast theme can make clBtnFace equal to clWindow, which would hide the divider.
+    if lHighContrast then
+      aTargetCanvas.Pen.Color := clWindowText
+    else
+      aTargetCanvas.Pen.Color := clBtnFace;
     aTargetCanvas.MoveTo(aCellRect.Left + 16, aCellRect.Bottom - 3);
     aTargetCanvas.LineTo(aCellRect.Right - 12, aCellRect.Bottom - 3);
   finally
@@ -2243,41 +2250,36 @@ begin
   ExecuteRepoAction(lAction, fPopupRepoRoot);
 end;
 
-function TfrmMain.BuildRealignConfirmation(const aStatus: TRepoStatus): string;
+function TfrmMain.TryBuildRealignConfirmation(const aStatus: TRepoStatus; out aText: string;
+  out aState: TRealignState; out aError: string): Boolean;
 var
-  lBranchName, lCommits, lDirty, lError: string;
-  lArgs: TArray<string>;
-  lResult: TGitResult;
-  lCount: Integer;
+  lCommits, lDirty: string;
 begin
-  lBranchName := aStatus.SubmoduleMainRemoteRef.Substring(
-    aStatus.SubmoduleMainRemoteRef.IndexOf('/') + 1);
-  // "reset --hard" moves HEAD and "checkout -B" moves the local main branch; count what either leaves behind.
-  lArgs := ['rev-list', '--count', 'HEAD'];
-  if fGit.TryRunGit(aStatus.RepoRoot, ['rev-parse', '--verify', '--quiet', 'refs/heads/' + lBranchName],
-    lResult, lError) and (lResult.ExitCode = 0) then
-    lArgs := lArgs + ['refs/heads/' + lBranchName];
-  lArgs := lArgs + ['^' + aStatus.SubmoduleMainRemoteRef, '--'];
-  if not (fGit.TryRunGit(aStatus.RepoRoot, lArgs, lResult, lError) and (lResult.ExitCode = 0) and
-    TryStrToInt(Trim(lResult.OutputText), lCount)) then
-    lCommits := rsRealignUnknownCommits
-  else if lCount = 0 then
-    lCommits := rsRealignNoCommits
-  else if lCount = 1 then
-    lCommits := rsRealignOneCommit
+  // Read the repository as it is now; the last analysis may be older than local edits.
+  aText := '';
+  if not fGit.TryReadRealignState(aStatus.RepoRoot, aStatus.SubmoduleMainRemoteRef, aState, aError) then
+    Exit(False);
+  case aState.DiscardedCommits of
+    0: lCommits := rsRealignNoCommits;
+    1: lCommits := rsRealignOneCommit;
   else
-    lCommits := Format(rsRealignCommitsFmt, [lCount]);
-  if aStatus.IsDirty then
+    lCommits := Format(rsRealignCommitsFmt, [aState.DiscardedCommits]);
+  end;
+  if aState.TrackedChanges <> '' then
     lDirty := rsRealignDirty
   else
     lDirty := rsRealignNotDirty;
-  Result := Format(rsFixSubmoduleConfirm, [aStatus.SubmoduleMainRemoteRef, lBranchName,
-    aStatus.SubmoduleMainRemoteRef, lCommits, lDirty]);
+  aText := Format(rsFixSubmoduleConfirm, [aState.BranchName, Copy(aState.TargetCommit, 1, 10),
+    aState.TargetRef, lCommits, lDirty, aState.TargetRef]);
+  Result := True;
 end;
 
 procedure TfrmMain.ExecuteRepoAction(const aAction: TRepoAction; const aRepoRoot: string);
 var
+  lError: string;
   lMsg: string;
+  lRealign: TRealignState;
+  lRequest: TRepoActionRequest;
   lStatus: TRepoStatus;
 begin
   if (aAction <> TRepoAction.raOpenFolder) and RepositoryJobBlocked then
@@ -2320,9 +2322,18 @@ begin
       MessageDlg(rsFixSubmoduleMissingRef, mtWarning, [mbOK], 0);
       Exit;
     end;
-    if MessageDlg(BuildRealignConfirmation(lStatus), mtWarning, [mbYes, mbNo], 0) <> mrYes then
+    if not TryBuildRealignConfirmation(lStatus, lMsg, lRealign, lError) then
+    begin
+      ShowImmediateActionError(rsFixSubmoduleMain, lError);
       Exit;
-    RunRepoAction(aAction, aRepoRoot, lStatus.SubmoduleMainRemoteRef);
+    end;
+    if MessageDlg(lMsg, mtWarning, [mbYes, mbNo], 0) <> mrYes then
+      Exit;
+    if RepositoryJobBlocked then
+      Exit;
+    lRequest := BuildRepoActionRequest(aAction, aRepoRoot, '');
+    lRequest.Realign := lRealign;
+    StartRepoActionThread(lRequest);
     Exit;
   end;
 
@@ -2414,8 +2425,8 @@ begin
       TRepoAction.raPush: lOk := fGit.TryPush(aRequest.RepoRoot, lErr);
       TRepoAction.raFetch: lOk := fGit.TryFetchRemote(aRequest.RepoRoot,
         aRequest.FetchRemote, 60000, lErr);
-      TRepoAction.raFixSubmoduleMain: lOk := fGit.TryFixSubmoduleFastForwardToMain(
-        aRequest.RepoRoot, aRequest.MessageText, lErr);
+      TRepoAction.raFixSubmoduleMain: lOk := fGit.TryRealignConfirmed(aRequest.RepoRoot,
+        aRequest.Realign, lErr);
       TRepoAction.raRescan: lOk := True;
     end;
 
@@ -2513,14 +2524,19 @@ end;
 
 procedure TfrmMain.RunRepoAction(const aAction: TRepoAction; const aRepoRoot: string;
   const aMessage: string);
+begin
+  if RepositoryJobBlocked then
+    Exit;
+  StartRepoActionThread(BuildRepoActionRequest(aAction, aRepoRoot, aMessage));
+end;
+
+procedure TfrmMain.StartRepoActionThread(const aRequest: TRepoActionRequest);
 var
   lRequest: TRepoActionRequest;
   lThread: TThread;
 begin
-  if RepositoryJobBlocked then
-    Exit;
   CleanupFinishedActionThreads;
-  lRequest := BuildRepoActionRequest(aAction, aRepoRoot, aMessage);
+  lRequest := aRequest;
 
   BeginActionBusy;
   try

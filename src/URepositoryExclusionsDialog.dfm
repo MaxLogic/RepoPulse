@@ -110,7 +110,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
     BevelOuter = bvNone
     ParentColor = True
     TabOrder = 2
-    object btnCancel: TBitBtn
+    object btnCancel: TButton
       AlignWithMargins = True
       Left = 484
       Top = 4
@@ -126,7 +126,7 @@ object RepositoryExclusionsDialog: TRepositoryExclusionsDialog
       ModalResult = 2
       TabOrder = 0
     end
-    object btnApply: TBitBtn
+    object btnApply: TButton
       AlignWithMargins = True
       Left = 592
       Top = 4

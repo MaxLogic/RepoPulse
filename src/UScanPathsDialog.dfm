@@ -105,7 +105,7 @@ object frmScanPathsDialog: TfrmScanPathsDialog
     DesignSize = (
       648
       34)
-    object btnAddFolder: TBitBtn
+    object btnAddFolder: TButton
       Left = 0
       Top = 3
       Width = 110
@@ -114,7 +114,7 @@ object frmScanPathsDialog: TfrmScanPathsDialog
       TabOrder = 0
       OnClick = btnAddFolderClick
     end
-    object btnCancel: TBitBtn
+    object btnCancel: TButton
       Left = 456
       Top = 3
       Width = 90
@@ -125,7 +125,7 @@ object frmScanPathsDialog: TfrmScanPathsDialog
       ModalResult = 2
       TabOrder = 1
     end
-    object btnOk: TBitBtn
+    object btnOk: TButton
       Left = 558
       Top = 3
       Width = 90

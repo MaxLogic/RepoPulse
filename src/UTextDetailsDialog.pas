@@ -5,7 +5,7 @@ interface
 uses
   System.Classes, System.Diagnostics, System.ImageList,
   Winapi.Windows,
-  Vcl.BaseImageCollection, Vcl.Buttons, Vcl.Clipbrd, Vcl.Controls, Vcl.ExtCtrls,
+  Vcl.BaseImageCollection, Vcl.Clipbrd, Vcl.Controls, Vcl.ExtCtrls,
   Vcl.Forms, Vcl.ImgList, Vcl.StdCtrls, Vcl.VirtualImageList,
   AdvTypes;
 
@@ -14,8 +14,8 @@ type
     pnlContent: TPanel;
     memDetails: TMemo;
     pnlActions: TPanel;
-    btnClose: TBitBtn;
-    btnCopy: TBitBtn;
+    btnClose: TButton;
+    btnCopy: TButton;
     DialogButtonImages: TVirtualImageList;
     DialogButtonSvgCollection: TAdvSVGImageCollection;
     procedure btnCopyClick(aSender: TObject);

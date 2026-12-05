@@ -4,7 +4,7 @@ interface
 
 uses
   System.Classes, System.SysUtils,
-  Vcl.Buttons, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.StdCtrls,
+  Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms, Vcl.StdCtrls,
   UEscapeDialog, URepoListModel;
 
 type
@@ -17,8 +17,8 @@ type
     lstPreview: TListBox;
     lblPreview: TStaticText;
     pnlActions: TPanel;
-    btnCancel: TBitBtn;
-    btnApply: TBitBtn;
+    btnCancel: TButton;
+    btnApply: TButton;
     procedure memPatternsChange(Sender: TObject);
   private
     fModel: TRepoListModel;

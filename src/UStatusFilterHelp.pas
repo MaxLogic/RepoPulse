@@ -5,7 +5,7 @@ interface
 uses
   System.Classes, System.ImageList,
   Winapi.Windows,
-  Vcl.BaseImageCollection, Vcl.Buttons, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms,
+  Vcl.BaseImageCollection, Vcl.Controls, Vcl.ExtCtrls, Vcl.Forms,
   Vcl.ImgList, Vcl.StdCtrls, Vcl.VirtualImageList,
   AdvTypes;
 
@@ -14,7 +14,7 @@ type
     pnlContent: TPanel;
     memStatusFilterHelp: TMemo;
     pnlActions: TPanel;
-    btnClose: TBitBtn;
+    btnClose: TButton;
     DialogButtonImages: TVirtualImageList;
     DialogButtonSvgCollection: TAdvSVGImageCollection;
     procedure FormCreate(aSender: TObject);
