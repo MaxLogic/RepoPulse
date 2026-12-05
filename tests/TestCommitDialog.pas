@@ -15,6 +15,7 @@ uses
 
 const
   cSampleDuringCommit = WM_APP + 81;
+  cSampleTimeoutMs = 15000;
 
 type
   TCommitDialogProbe = class(TfrmCommitDialog)
@@ -226,7 +227,9 @@ function TCommitDialogProbe.CommitPaths(const aRepoRoot, aMessage: string; const
 begin
   Inc(CommitCalls);
   CommitThreadId := GetCurrentThreadId;
-  SendMessage(WindowHandle, cSampleDuringCommit, 0, 0);
+  // Bounded: a dialog that stopped serving sent messages fails the test instead of blocking the worker for ever.
+  if SendMessageTimeout(WindowHandle, cSampleDuringCommit, 0, 0, SMTO_NORMAL, cSampleTimeoutMs, nil) = 0 then
+    SampleError := 'The dialog did not serve a sent message during the commit';
   if CommitRunning <> nil then
     CommitRunning.SetEvent;
   if FakeRaise then
@@ -1455,6 +1458,9 @@ begin
           PostMessage(lCancelWindow, WM_LBUTTONUP, 0, MakeLParam(4, 4));
           SendMessage(lDialogWindow, WM_SYSCOMMAND, SC_CLOSE, 0);
           SendMessage(lDialogWindow, WM_CLOSE, 0, 0);
+          // Posted close requests are not served during the commit and must not act once it has failed either.
+          PostMessage(lDialogWindow, WM_SYSCOMMAND, SC_CLOSE, 0);
+          PostMessage(lDialogWindow, WM_CLOSE, 0, 0);
           lAfterInput := QueryFocusedControl(MainThreadID);
           lVisibleAfterInput := IsWindowVisible(lDialogWindow);
           // The owner form and the application are asked to close while the commit runs.
@@ -1508,6 +1514,7 @@ begin
     for i := 1 to 5 do
       Application.ProcessMessages;
     Assert.AreEqual(1, lDialog.MessageCount);
+    Assert.AreEqual(0, lDialog.CloseCount, 'A close posted during the commit does not close the dialog afterwards');
     Assert.AreEqual(Integer(mrNone), Integer(lDialog.ModalResult));
     Assert.IsTrue(lDialog.Visible);
     Assert.IsTrue(lDialog.btnCommit.Enabled);

@@ -196,7 +196,7 @@ end;
 // Input is thrown away as it arrives, and nothing that was posted runs: no timer, no queued close, no click, no
 // TThread.Queue callback. MsgWaitForMultipleObjects sleeps until one of these arrives or the worker ends; messages
 // left in the queue do not wake it again.
-procedure WaitServingQueries(aThread: THandle);
+procedure WaitServingQueries(aThread: THandle; aDialog: HWND);
 const
   cWakeOn = QS_SENDMESSAGE or QS_PAINT or QS_INPUT or QS_POSTMESSAGE;
 var
@@ -217,6 +217,10 @@ begin
   end;
   // Keys pressed while the commit ran must not act on what comes next, such as an error message or the main form.
   DiscardInput(lQuit);
+  // A close posted to the dialog while the commit ran (by another program or the taskbar) is still queued. It was
+  // refused then and must not cancel the dialog now, when the next message loop runs after a failed commit.
+  TakeMessages(aDialog, WM_SYSCOMMAND, WM_SYSCOMMAND, 0, False, lQuit);
+  TakeMessages(aDialog, WM_CLOSE, WM_CLOSE, 0, False, lQuit);
   if lQuit.Requested then
     PostQuitMessage(lQuit.ExitCode);
 end;
@@ -451,7 +455,7 @@ begin
   fCommitThread := TCommitWorker.Create(Self, aRepoRoot, aMessage, aPaths);
   try
     fCommitThread.Start;
-    WaitServingQueries(fCommitThread.Handle);
+    WaitServingQueries(fCommitThread.Handle, Handle);
     // Freeing waits as well; the thread has ended before the dialog goes on.
     fCommitThread.WaitFor;
     if fCommitThread.FatalException is Exception then
