@@ -406,16 +406,21 @@ end;
 
 class function TRepoListModel.AllowsAction(const aItem: TRepoListItem;
   const aAction: TRepoListAction): Boolean;
+var
+  lDetached: Boolean;
 begin
   if (aItem.State <> TRepoListItemState.rlisReady) or aItem.Status.IsCached or
     aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory then
     Exit(False);
+  lDetached := SameText(aItem.Status.Branch, cDetachedBranch);
   case aAction of
     TRepoListAction.rlaPull:
-      Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0);
+      // A detached head pulls from an explicit remote branch, so it needs no tracking upstream.
+      Result := (aItem.Status.Behind > 0) and (aItem.Status.Ahead = 0) and
+        (lDetached or not aItem.Status.UpstreamIsFallback);
     TRepoListAction.rlaPush:
       Result := (aItem.Status.Ahead > 0) and (aItem.Status.Behind = 0) and
-        (aItem.Status.Upstream <> '') and not SameText(aItem.Status.Branch, cDetachedBranch);
+        (aItem.Status.Upstream <> '') and not aItem.Status.UpstreamIsFallback and not lDetached;
   else
     Result := False;
   end;

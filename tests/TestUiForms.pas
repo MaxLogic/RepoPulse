@@ -11,7 +11,7 @@ uses
   VirtualTrees.Types,
   DUnitX.TestFramework,
   UAppSettings, UFolderSelection, UFolderTreeFrame, UGitClient, UMainForm, UModels, URepoBadges, URepoCache,
-  URepoListModel, URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp, UTextDetailsDialog,
+  URepoListModel, URepoScanner, URepositoryExclusionsDialog, UScanPathsDialog, UStatusFilterHelp, UTextDetailsDialog,
   UTortoiseGit, UUiEventQueue;
 
 type
@@ -176,6 +176,8 @@ type
     procedure Diverged_ShowsOneBadgeInRowText(const aMainRef: string; const aWarns: Boolean);
     [Test]
     procedure Realign_ConfirmationNamesDiscardedCommitsAndUncommittedChanges;
+    [Test]
+    procedure PullAndPush_NeedATrackingUpstreamNotOnlyAComparisonRef;
     [TestCase('Alert', 'True,False')]
     [TestCase('Neutral', 'False,False')]
     [TestCase('Selected alert', 'True,True')]
@@ -2556,6 +2558,85 @@ begin
   for lFile in lFiles do
     Assert.IsFalse(TFile.ReadAllText(lFile).Contains(': TLabel'),
       'Static captions must be TStaticText: ' + ExtractFileName(lFile));
+end;
+
+procedure TUiFormTests.PullAndPush_NeedATrackingUpstreamNotOnlyAComparisonRef;
+var
+  g: TGarbos;
+  lGit: TGitClient;
+  lCache: TRepoCache;
+  lQueue: TUiEventQueue;
+  lScanner: TRepoScanner;
+  lRequest: TRepoAnalysisRequest;
+  lItem: TRepoListItem;
+  lRoot, lRemote, lRepo, lPath, lError: string;
+
+  procedure Analyze(const aAhead, aBehind: Integer);
+  var
+    lResult: TRepoOperationResult;
+  begin
+    lResult := lScanner.AnalyzeRepositories(lRequest, lQueue, nil, 1);
+    Assert.IsTrue(lResult.Succeeded, lResult.Error);
+    lItem := Default(TRepoListItem);
+    lItem.State := TRepoListItemState.rlisReady;
+    Assert.IsTrue(lCache.TryGetStatus(lRepo, lItem.Status));
+    Assert.AreEqual(aAhead, lItem.Status.Ahead, 'Fixture ahead count');
+    Assert.AreEqual(aBehind, lItem.Status.Behind, 'Fixture behind count');
+  end;
+
+begin
+  lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseUpstream-' + TPath.GetRandomFileName);
+  lRemote := TPath.Combine(lRoot, 'remote.git');
+  lRepo := TPath.Combine(lRoot, 'work');
+  lPath := TPath.Combine(lRoot, 'cache.json');
+  ForceDirectories(lRemote);
+  ForceDirectories(lRepo);
+  try
+    GC(lGit, TGitClient.Create, g);
+    RunFixtureGit(lGit, lRemote, ['init', '--bare', '--initial-branch=main']);
+    RunFixtureGit(lGit, lRepo, ['init', '--initial-branch=main']);
+    RunFixtureGit(lGit, lRepo, ['config', 'user.name', 'RepoPulse Test']);
+    RunFixtureGit(lGit, lRepo, ['config', 'user.email', 'repopulse@example.invalid']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'published']);
+    RunFixtureGit(lGit, lRepo, ['remote', 'add', 'origin', lRemote]);
+    RunFixtureGit(lGit, lRepo, ['push', '-u', 'origin', 'main']);
+    RunFixtureGit(lGit, lRepo, ['remote', 'set-head', 'origin', 'main']);
+    // A new local branch: the scanner compares it with origin/main, but plain "git push" refuses it.
+    RunFixtureGit(lGit, lRepo, ['checkout', '-b', 'feature']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'local']);
+    GC(lCache, TRepoCache.Create, g);
+    Assert.IsTrue(lCache.EnsureLoaded(lPath, lError), lError);
+    lCache.SetInventory('', [lRepo]);
+    GC(lQueue, TUiEventQueue.Create, g);
+    GC(lScanner, TRepoScanner.Create(lGit, lCache, lPath), g);
+    lRequest := Default(TRepoAnalysisRequest);
+    lRequest.RepoRoots := [lRepo];
+    lRequest.ThrottleLimit := 1;
+    lRequest.CacheTtlSeconds := 3600;
+    Analyze(1, 0);
+    Assert.IsFalse(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush), 'No upstream, no Push');
+    RunFixtureGit(lGit, lRepo, ['push', '-u', 'origin', 'feature']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'next']);
+    Analyze(1, 0);
+    Assert.IsTrue(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush), 'Tracked branch can Push');
+    // A local branch one commit behind origin/main: plain "git pull" has nothing to pull from.
+    RunFixtureGit(lGit, lRepo, ['checkout', 'main']);
+    RunFixtureGit(lGit, lRepo, ['commit', '--allow-empty', '-m', 'second']);
+    RunFixtureGit(lGit, lRepo, ['push']);
+    RunFixtureGit(lGit, lRepo, ['checkout', '--no-track', '-b', 'old', 'HEAD~1']);
+    Analyze(0, 1);
+    Assert.IsFalse(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull), 'No upstream, no Pull');
+    // Detached heads pull from an explicit remote branch (RP-033).
+    RunFixtureGit(lGit, lRepo, ['checkout', '--detach']);
+    Analyze(0, 1);
+    Assert.IsTrue(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull), 'Detached and behind can Pull');
+  finally
+    g.Clear;
+    // Git marks object files read-only.
+    for var lFile in TDirectory.GetFiles(lRoot, '*', TSearchOption.soAllDirectories) do
+      SetFileAttributes(PChar(lFile), FILE_ATTRIBUTE_NORMAL);
+    TDirectory.Delete(lRoot, True);
+  end;
 end;
 
 procedure TUiFormTests.RepositoryPopup_OffersLastOperationErrors;
