@@ -2728,7 +2728,7 @@ object frmMain: TfrmMain
       OnClick = RepoMenuClick
     end
     object miRepoLastScanError: TMenuItem
-      Caption = 'Show last Sca&n error...'
+      Caption = 'Show last A&nalysis error...'
       Visible = False
       OnClick = RepoMenuClick
     end
