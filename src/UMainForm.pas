@@ -295,7 +295,7 @@ resourcestring
   rsFilterOperationFailed = 'Operation failed';
   rsFilterScanFailed = 'Scan failed';
   rsFilterUnrelatedHistory = 'Unrelated history';
-  rsFilterReadyToPull = 'Safe pull: clean and behind';
+  rsFilterReadyToPull = 'Safe pull: no local changes and behind';
   rsFilterBehindOnly = 'Behind, not ahead';
   rsFilterDiverged = 'Diverged';
   rsFilterAhead = 'Ahead, not behind';
@@ -317,13 +317,13 @@ resourcestring
   rsStatusFilterHint = 'Narrows the current repository list. Pull all and Push all use only ' +
     'repositories visible in this status.';
   rsRescanAction = 'Rescan';
-  rsRescanCaption = 'Analyze this repo';
-  rsTortoiseGitCommit = 'TortoiseGit &Commit...';
+  rsRescanCaption = '&Analyze this repo';
+  rsTortoiseGitCommit = '&TortoiseGit Commit...';
   rsTortoiseGitSync = 'TortoiseGit &Sync...';
   rsTortoiseGitLog = 'TortoiseGit &Log...';
-  rsLastPullError = 'Show last &Pull error...';
-  rsLastPushError = 'Show last P&ush error...';
-  rsLastScanError = 'Show last &Scan error...';
+  rsLastPullError = 'Show last Pull &error...';
+  rsLastPushError = 'Show last Pus&h error...';
+  rsLastScanError = 'Show last Sca&n error...';
   rsLastPullErrorTitle = 'Last Pull error';
   rsLastPushErrorTitle = 'Last Push error';
   rsLastScanErrorTitle = 'Last Scan error';
@@ -366,7 +366,12 @@ const
   rsFetch = 'Fetch';
   rsFixSubmoduleMain = 'Realign branch to remote main';
   rsOpenFolder = 'Open folder';
-  rsCommitMenu = 'Commit...';
+  rsCommitMenu = '&Commit...';
+  rsFetchMenu = '&Fetch';
+  rsPullMenu = '&Pull';
+  rsPushMenu = 'P&ush';
+  rsRealignMenu = '&Realign branch to remote main...';
+  rsOpenFolderMenu = '&Open folder...';
   rsInvalidInput = 'Invalid input: ';
   rsErrMaxDepthNumber = 'MaxDepth must be a number';
   rsErrMaxDepthRange = 'MaxDepth must be >= 0';
@@ -487,10 +492,10 @@ begin
   cboTargetName.Hint := rsSearchFilterHint;
   cboStatusFilter.Hint := rsStatusFilterHint;
   miRepoCommit.Caption := rsCommitMenu;
-  miRepoFetch.Caption := rsFetch;
-  miRepoPull.Caption := rsPull;
-  miRepoPush.Caption := rsPush;
-  miRepoFixSubmoduleMain.Caption := rsFixSubmoduleMain;
+  miRepoFetch.Caption := rsFetchMenu;
+  miRepoPull.Caption := rsPullMenu;
+  miRepoPush.Caption := rsPushMenu;
+  miRepoFixSubmoduleMain.Caption := rsRealignMenu;
   miRepoLastPullError.Caption := rsLastPullError;
   miRepoLastPushError.Caption := rsLastPushError;
   miRepoLastScanError.Caption := rsLastScanError;
@@ -498,7 +503,7 @@ begin
   miRepoTortoiseSync.Caption := rsTortoiseGitSync;
   miRepoTortoiseLog.Caption := rsTortoiseGitLog;
   miRepoRescan.Caption := rsRescanCaption;
-  miRepoOpenFolder.Caption := rsOpenFolder;
+  miRepoOpenFolder.Caption := rsOpenFolderMenu;
   miRepoTortoiseCommit.Visible := fTortoiseGitExe <> '';
   miRepoTortoiseSync.Visible := fTortoiseGitExe <> '';
   miRepoTortoiseLog.Visible := fTortoiseGitExe <> '';
@@ -1468,9 +1473,13 @@ begin
   begin
     if lBadge.IsBranch then
       lBranch := lBadge.Caption
-    else if lBadge.Alert or (aItem.State = TRepoListItemState.rlisWaiting) then
+    else if lBadge.Alert or aItem.Status.CommittedAnalyzing or
+      (aItem.State = TRepoListItemState.rlisWaiting) then
     begin
-      Result := Result + '. ' + lBadge.Caption;
+      if aItem.Status.CommittedAnalyzing then
+        Result := Result + '. ' + lBadge.Caption.TrimRight(['.'])
+      else
+        Result := Result + '. ' + lBadge.Caption;
       lHasProblem := True;
     end;
   end;
@@ -1531,13 +1540,14 @@ begin
   lCanPush := False;
   if fRepoStatusMap.TryGetValue(aRepoRoot, lStatus) then
   begin
-    lCanMutate := not RepositoryJobBlocked and not lStatus.IsCached and not lStatus.ScanFailed;
+    lCanMutate := not RepositoryJobBlocked and not lStatus.IsCached and not lStatus.ScanFailed and
+      not lStatus.CommittedAnalyzing;
     lItem := Default(TRepoListItem);
     lItem.State := TRepoListItemState.rlisReady;
     lItem.Status := lStatus;
     lCanPull := lCanMutate and TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull);
     lCanPush := lCanMutate and TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush);
-    miRepoCommit.Visible := lStatus.IsDirty;
+    miRepoCommit.Visible := lStatus.IsDirty and not lStatus.CommittedAnalyzing;
     miRepoFixSubmoduleMain.Visible := lStatus.NeedsRealign;
     miRepoLastPullError.Visible := Trim(lStatus.LastPullError) <> '';
     miRepoLastPushError.Visible := Trim(lStatus.LastPushError) <> '';
@@ -1669,7 +1679,19 @@ begin
           UpdateRepoPanel(aEvent.RepoStatus);
         if (aEvent.RepoStatus.RepoRoot = '') and (aEvent.RepoRoot <> '') and
           fRepoStatusMap.TryGetValue(aEvent.RepoRoot, lStatus) then
+        begin
+          // A failed post-commit refresh can return no observation at all.
+          if lStatus.CommittedAnalyzing and (aEvent.ActionTag = Ord(TRepoAction.raRescan)) then
+          begin
+            lStatus.CommittedAnalyzing := False;
+            lStatus.ScanFailed := True;
+            lStatus.ScanError := aEvent.ActionError;
+            if lStatus.ScanError = '' then
+              lStatus.ScanError := aEvent.Text;
+            lStatus.HasProblem := True;
+          end;
           UpdateRepoPanel(lStatus);
+        end;
         if aEvent.RelatedRepoStatus.RepoRoot <> '' then
           UpdateRepoPanel(aEvent.RelatedRepoStatus);
         if aEvent.ActionIsBulk then
@@ -2243,7 +2265,7 @@ begin
   if (Sender = miRepoTortoiseCommit) or (Sender = miRepoTortoiseSync) then
   begin
     if fCacheLoading or (not fRepoStatusMap.TryGetValue(fPopupRepoRoot, lStatus)) or
-      lStatus.IsCached or lStatus.ScanFailed then
+      lStatus.IsCached or lStatus.ScanFailed or lStatus.CommittedAnalyzing then
     begin
       UpdateStatusText(rsAnalysisRequired);
       Exit;
@@ -2344,7 +2366,7 @@ begin
   if aAction in [TRepoAction.raPull, TRepoAction.raCommit, TRepoAction.raPush,
     TRepoAction.raFixSubmoduleMain] then
   begin
-    if (not fRepoStatusMap.TryGetValue(aRepoRoot, lStatus)) or lStatus.IsCached or lStatus.ScanFailed then
+    if (not fRepoStatusMap.TryGetValue(aRepoRoot, lStatus)) or lStatus.IsCached or lStatus.ScanFailed or lStatus.CommittedAnalyzing then
     begin
       UpdateStatusText(rsAnalysisRequired);
       Exit;
@@ -2355,18 +2377,38 @@ begin
     lError := '';
     fCommitDialogOpen := True;
     UpdateBulkActionButtons;
+    // VCL restores the owner before ShowModal returns. Keep the list out of that
+    // implicit focus restoration until the row has the result of the commit.
+    RepoTree.Enabled := False;
     try
       lCommitted := TfrmCommitDialog.Execute(Self, fGit, aRepoRoot, lError);
+      if lCommitted then
+      begin
+        lStatus.CommittedAnalyzing := True;
+        AddRepoPanel(lStatus);
+        FlushRepoView;
+      end;
     finally
       fCommitDialogOpen := False;
+      RepoTree.Enabled := True;
       UpdateBulkActionButtons;
       SelectRepoRoot(aRepoRoot);
       if RepoTree.CanFocus then
         RepoTree.SetFocus;
     end;
     if lCommitted then
-      RunRepoAction(TRepoAction.raRescan, aRepoRoot, '')
-    else if lError <> '' then
+    begin
+      RunRepoAction(TRepoAction.raRescan, aRepoRoot, '');
+      if fActionBusyCount = 0 then
+      begin
+        lStatus.CommittedAnalyzing := False;
+        lStatus.ScanFailed := True;
+        lStatus.ScanError := rsAnalysisRequired;
+        lStatus.HasProblem := True;
+        AddRepoPanel(lStatus);
+        FlushRepoView;
+      end;
+    end else if lError <> '' then
       ShowImmediateActionError(Format(rsActionFailedTitleFmt, [rsCommit, aRepoRoot]), lError);
     Exit;
   end;

@@ -48,7 +48,7 @@ object frmStatusFilterHelp: TfrmStatusFilterHelp
         ''
         'Unrelated history: HEAD and upstream have no common ancestor; ahead/behind counts are suppressed and Pull all is disabled.'
         ''
-        'Safe pull: clean and behind - behind, not ahead, without dirty files, and with a tracking upstream or a detached HEAD. Branches marked No upstream are excluded.'
+        'Safe pull: no local changes and behind - behind, not ahead, without dirty files, and with a tracking upstream or a detached HEAD. Branches marked No upstream are excluded.'
         ''
         'Behind, not ahead - behind and not ahead; includes dirty and detached repositories.'
         ''

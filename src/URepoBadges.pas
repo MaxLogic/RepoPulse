@@ -45,6 +45,10 @@ const
 
 resourcestring
   rsBadgeWaiting = 'Not analyzed';
+  rsBadgeCommittedAnalyzing = 'Committed, analyzing...';
+  rsBadgeFallbackAhead = 'Ahead of %s: %d';
+  rsBadgeFallbackBehind = 'Behind %s: %d';
+  rsBadgeFallbackDiverged = 'Diverged from %s: %d ahead, %d behind';
   rsBadgeBranch = 'Branch: %s';
   rsBadgePullFailed = 'Pull failed';
   rsBadgePushFailed = 'Push failed';
@@ -228,7 +232,7 @@ var
   lDivergedShown, lNoTracking: Boolean;
 begin
   lDivergedShown := False;
-  lNoTracking := aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, '(detached)');
+  lNoTracking := aStatus.UpstreamIsFallback and not SameText(aStatus.Branch, cDetachedBranch);
   // A failed fetch leaves the locally computed counts valid, so their badge stays beside it.
   if aStatus.FetchFailed then
     AddBadge(aBadges, rsBadgeFetchFailed, True);
@@ -242,12 +246,24 @@ begin
     AddBadge(aBadges, rsBadgeUnrelatedHistory, True)
   else if (aStatus.Ahead > 0) and (aStatus.Behind > 0) then
   begin
-    AddBadge(aBadges, Format(rsBadgeDiverged, [aStatus.Ahead, aStatus.Behind]), True);
+    if lNoTracking then
+      AddBadge(aBadges, Format(rsBadgeFallbackDiverged, [aStatus.Upstream, aStatus.Ahead, aStatus.Behind]), True)
+    else
+      AddBadge(aBadges, Format(rsBadgeDiverged, [aStatus.Ahead, aStatus.Behind]), True);
     lDivergedShown := True;
   end else if aStatus.Behind > 0 then
-    AddBadge(aBadges, Format(rsBadgeBehind, [aStatus.Behind]), True)
-  else if aStatus.Ahead > 0 then
-    AddBadge(aBadges, Format(rsBadgeAhead, [aStatus.Ahead]), True)
+  begin
+    if lNoTracking then
+      AddBadge(aBadges, Format(rsBadgeFallbackBehind, [aStatus.Upstream, aStatus.Behind]), True)
+    else
+      AddBadge(aBadges, Format(rsBadgeBehind, [aStatus.Behind]), True);
+  end else if aStatus.Ahead > 0 then
+  begin
+    if lNoTracking then
+      AddBadge(aBadges, Format(rsBadgeFallbackAhead, [aStatus.Upstream, aStatus.Ahead]), True)
+    else
+      AddBadge(aBadges, Format(rsBadgeAhead, [aStatus.Ahead]), True);
+  end
   else if not aStatus.FetchFailed and not lNoTracking then
     AddBadge(aBadges, rsBadgeSyncOk, False);
 
@@ -265,7 +281,11 @@ begin
   GC(lBadges, TList<TRepoBadge>.Create, g);
   if aItem.State = TRepoListItemState.rlisWaiting then
     AddBadge(lBadges, rsBadgeWaiting, False)
-  else
+  else if aItem.Status.CommittedAnalyzing then
+  begin
+    AddBadge(lBadges, Format(rsBadgeBranch, [aItem.Status.Branch]), False, True);
+    AddBadge(lBadges, rsBadgeCommittedAnalyzing, False);
+  end else
   begin
     if Trim(aItem.Status.LastPullError) <> '' then
       AddBadge(lBadges, rsBadgePullFailed, True);

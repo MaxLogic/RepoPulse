@@ -144,11 +144,21 @@ type
     [TestCase('No upstream', '4')]
     [TestCase('Behind with relative parent and age', '5')]
     [TestCase('Fetch failed without upstream', '6')]
+    [TestCase('Fallback ahead', '7')]
+    [TestCase('Fallback behind', '8')]
+    [TestCase('Fallback diverged', '9')]
+    [TestCase('Committed analyzing', '10')]
     procedure RepositoryBadgeAndName_Agree(const aMode: Integer);
     [TestCase('Confirm', '0')]
     [TestCase('Cancel', '1')]
     [TestCase('Hook rejects', '2')]
     procedure RepositoryPopup_OpensSelectiveCommit(const aMode: Integer);
+    [Test]
+    procedure RepositoryPopup_UsesUniqueExplicitAccelerators;
+    [Test]
+    procedure RepositoryAccessibilityText_DirectlyIncludedFolder;
+    [Test]
+    procedure CommittedAnalyzing_FailureAndActions;
     [Test]
     procedure StatusFilter_ReadsOldOrdinalAndDefaultsToAll;
     [Test]
@@ -566,6 +576,8 @@ var
   lStatus: TRepoStatus;
   lRoot, lRepo, lHead, lText: string;
   lOldDialogs: Boolean;
+  lAccessible: IAccessible;
+  lName: WideString;
 begin
   lRoot := TPath.Combine(TPath.GetTempPath, 'RepoPulseCommitMenu-' + TPath.GetRandomFileName);
   lRepo := TPath.Combine(lRoot, 'repo');
@@ -599,7 +611,7 @@ begin
     lStatus.IsCached := True;
     lForm.AddStatusForTest(lStatus);
     lForm.RepoActionsPopup(nil);
-    Assert.AreEqual('Commit...', lForm.miRepoCommit.Caption);
+    Assert.AreEqual('&Commit...', lForm.miRepoCommit.Caption);
     Assert.IsFalse(lForm.miRepoCommit.Enabled);
     lForm.RepoMenuClick(lForm.miRepoCommit);
     Assert.Contains(lForm.stsMain.SimpleText, 'Analyze this repository before changing it.');
@@ -626,6 +638,24 @@ begin
       Assert.Contains(lForm.fCommitDialogError, 'fixture-hook-rejected')
     else
       Assert.AreEqual('', lForm.fCommitDialogError);
+    Assert.AreEqual(Integer(S_OK), Integer(AccessibleObjectFromWindow(lForm.RepoTree.Handle,
+      DWORD(OBJID_CLIENT), IID_IAccessible, lAccessible)));
+    Assert.AreEqual(Integer(S_OK), Integer(lAccessible.Get_accName(1, lName)));
+    lText := lName;
+    if aMode = 0 then
+    begin
+      Assert.Contains(lText, 'Committed, analyzing. Branch: main');
+      Assert.IsFalse(lText.Contains('Dirty'), lText);
+      lForm.RepoActionsPopup(nil);
+      Assert.IsFalse(lForm.miRepoCommit.Visible);
+      Assert.IsFalse(lForm.miRepoFixSubmoduleMain.Visible);
+      Assert.IsFalse(lForm.miRepoPull.Enabled);
+      Assert.IsFalse(lForm.miRepoPush.Enabled);
+    end else
+    begin
+      Assert.IsFalse(lText.Contains('Committed, analyzing'), lText);
+      Assert.Contains(lText, 'Dirty');
+    end;
     lForm.FinishStartupForTest;
     Assert.AreEqual(lRepo, lForm.SelectedRootForTest);
     if aMode <> 0 then
@@ -637,6 +667,7 @@ begin
       Assert.AreEqual('?? new.txt', RunFixtureGit(lGit, lRepo, ['status', '--porcelain']));
       lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
       Assert.Contains(lText, 'Dirty: new.txt');
+      Assert.IsFalse(lText.Contains('Committed, analyzing'), lText);
     end;
   finally
     g.Clear;
@@ -704,6 +735,34 @@ begin
         lExpectedBadges := '[Branch: feature][Fetch failed][No upstream]';
         lExpectedName := 'RepoPulse. Fetch failed. No upstream. Branch: feature. In MaxLogic';
       end;
+    7, 8, 9:
+      begin
+        lItem.Status.Branch := 'feature';
+        lItem.Status.UpstreamIsFallback := True;
+        lItem.Status.SubmoduleNeedsMainFastForward := True;
+        if aMode in [7, 9] then
+          lItem.Status.Ahead := 1;
+        if aMode in [8, 9] then
+          lItem.Status.Behind := 1;
+        case aMode of
+          7:
+            lBadges := 'Ahead of origin/main: 1';
+          8:
+            lBadges := 'Behind origin/main: 1';
+        else
+          lBadges := 'Diverged from origin/main: 1 ahead, 1 behind';
+        end;
+        lExpectedBadges := '[Branch: feature][No upstream][' + lBadges + ']';
+        lExpectedName := 'RepoPulse. No upstream. ' + lBadges + '. Branch: feature. In MaxLogic';
+      end;
+    10:
+      begin
+        lItem.Status.CommittedAnalyzing := True;
+        lItem.Status.IsDirty := True;
+        lItem.Status.Ahead := 3;
+        lExpectedBadges := '[Branch: main][Committed, analyzing...]';
+        lExpectedName := 'RepoPulse. Committed, analyzing. Branch: main. In MaxLogic';
+      end;
   else
     begin
       lItem.Status.RepoRoot := 'C:\3rdParty\AI-Related\awesome-agent-skills';
@@ -724,6 +783,116 @@ begin
     DWORD(OBJID_CLIENT), IID_IAccessible, lAccessible)));
   Assert.AreEqual(Integer(S_OK), Integer(lAccessible.Get_accName(1, lName)));
   Assert.IsTrue(string(lName).StartsWith(lExpectedName), string(lName));
+end;
+
+procedure TUiFormTests.RepositoryPopup_UsesUniqueExplicitAccelerators;
+const
+  cCaptions: array[0..13] of string = (
+    '&Commit...', '&Fetch', '&Pull', 'P&ush', '&Realign branch to remote main...',
+    'Show last Pull &error...', 'Show last Pus&h error...', 'Show last Sca&n error...', '-',
+    '&TortoiseGit Commit...', 'TortoiseGit &Sync...', 'TortoiseGit &Log...', '&Analyze this repo', '-');
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lItem: TMenuItem;
+  lCaption, lSeen, lKey: string;
+  i: Integer;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  Assert.AreEqual(15, lForm.pmRepoActions.Items.Count);
+  Assert.IsTrue(lForm.pmRepoActions.AutoHotkeys = maManual);
+  lSeen := '';
+  for i := 0 to lForm.pmRepoActions.Items.Count - 1 do
+  begin
+    lItem := lForm.pmRepoActions.Items[i];
+    lItem.Visible := True;
+    if i <= High(cCaptions) then
+      lCaption := cCaptions[i]
+    else
+      lCaption := '&Open folder...';
+    Assert.AreEqual(lCaption, lItem.Caption);
+    if lCaption = '-' then
+      Continue;
+    lKey := GetHotkey(lItem.Caption).ToUpperInvariant;
+    Assert.IsFalse(lKey.IsEmpty, lItem.Caption);
+    Assert.IsFalse(lSeen.Contains(lKey), lItem.Caption);
+    lSeen := lSeen + lKey;
+  end;
+end;
+
+procedure TUiFormTests.RepositoryAccessibilityText_DirectlyIncludedFolder;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lSettings: TAppSettings;
+  lRules: TArray<TFolderSelectionRule>;
+  lStatus: TRepoStatus;
+  lText: string;
+begin
+  GC(lSettings, TAppSettings.Create, g);
+  SetLength(lRules, 1);
+  lRules[0].Path := 'C:\Included';
+  lRules[0].Included := True;
+  lSettings.FolderSelectionRules := lRules;
+  lSettings.Save;
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lStatus := Default(TRepoStatus);
+  lStatus.RepoRoot := 'C:\Included\Name';
+  lStatus.Branch := 'main';
+  lStatus.HasOrigin := True;
+  lStatus.Upstream := 'origin/main';
+  lStatus.LastAnalyzedUtc := DateToISO8601(TTimeZone.Local.ToUniversalTime(Now), True);
+  lForm.AddStatusForTest(lStatus);
+  lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
+  Assert.IsTrue(lText.StartsWith('Name. Clean. Branch: main. Last analyzed '), lText);
+  Assert.IsFalse(lText.Contains('. In '), lText);
+end;
+
+procedure TUiFormTests.CommittedAnalyzing_FailureAndActions;
+var
+  g: TGarbos;
+  lForm: TTestMainForm;
+  lStatus: TRepoStatus;
+  lItem: TRepoListItem;
+  lEvent: TUiEvent;
+  lText: string;
+begin
+  GC(lForm, TTestMainForm.Create(nil), g);
+  lForm.FinishStartupForTest;
+  lStatus := Default(TRepoStatus);
+  lStatus.RepoRoot := 'C:\Repositories\Committed';
+  lStatus.Branch := 'main';
+  lStatus.Upstream := 'origin/main';
+  lStatus.HasOrigin := True;
+  lStatus.IsDirty := True;
+  lStatus.CommittedAnalyzing := True;
+  lStatus.SubmoduleNeedsMainFastForward := True;
+  lStatus.SubmoduleMainRemoteRef := 'origin/main';
+  lItem := Default(TRepoListItem);
+  lItem.State := TRepoListItemState.rlisReady;
+  lStatus.Behind := 1;
+  lItem.Status := lStatus;
+  Assert.IsFalse(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPull));
+  lStatus.Behind := 0;
+  lStatus.Ahead := 1;
+  lItem.Status := lStatus;
+  Assert.IsFalse(TRepoListModel.AllowsAction(lItem, TRepoListAction.rlaPush));
+  lStatus.Behind := 1;
+  lForm.AddStatusForTest(lStatus);
+  lForm.RepoActionsPopup(nil);
+  Assert.IsFalse(lForm.miRepoCommit.Visible);
+  Assert.IsFalse(lForm.miRepoFixSubmoduleMain.Visible);
+  Assert.IsFalse(lForm.miRepoPull.Enabled);
+  Assert.IsFalse(lForm.miRepoPush.Enabled);
+  lEvent := Default(TUiEvent);
+  lEvent.Kind := TUiEventKind.uekActionResult;
+  lEvent.ActionTag := Ord(TRepoAction.raRescan);
+  lEvent.RepoRoot := lStatus.RepoRoot;
+  lEvent.ActionError := 'fixture analysis failure';
+  lForm.HandleEventForTest(lEvent);
+  lText := lForm.RepoTree.Text[lForm.RepoTree.GetFirst, 0];
+  Assert.Contains(lText, 'Scan failed');
+  Assert.IsFalse(lText.Contains('Committed, analyzing'), lText);
 end;
 
 procedure TUiFormTests.StatusFilter_SurvivesRestart;
@@ -2192,7 +2361,7 @@ begin
   Assert.IsTrue(lAnalyze is TButton, 'The analysis command must use the application button type');
   Assert.AreEqual('Analyze Repos', TButton(lAnalyze).Caption);
   Assert.AreEqual('Update Repo list', lForm.btnScan.Caption);
-  Assert.AreEqual('Analyze this repo', lForm.miRepoRescan.Caption);
+  Assert.AreEqual('&Analyze this repo', lForm.miRepoRescan.Caption);
   Assert.IsTrue(Assigned(TButton(lAnalyze).OnClick), 'The separate analysis command must be actionable');
 end;
 
@@ -2607,8 +2776,8 @@ begin
     lPush := lForm.FindComponent('miRepoPush') as TMenuItem;
     Assert.IsNotNull(lPull, 'The row popup must expose Pull');
     Assert.IsNotNull(lPush, 'The row popup must expose Push');
-    Assert.AreEqual('Pull', lPull.Caption);
-    Assert.AreEqual('Push', lPush.Caption);
+    Assert.AreEqual('&Pull', lPull.Caption);
+    Assert.AreEqual('P&ush', lPush.Caption);
     Assert.IsTrue(Assigned(lPull.OnClick));
     Assert.IsTrue(Assigned(lPush.OnClick));
 
@@ -2654,6 +2823,14 @@ begin
     Assert.IsTrue(lForm.miRepoFixSubmoduleMain.Visible);
     Assert.IsFalse(lPull.Enabled, 'A diverged repository cannot fast-forward');
     Assert.IsFalse(lPush.Enabled, 'A diverged repository cannot Push');
+
+    lStatus.UpstreamIsFallback := True;
+    lStatus.Branch := 'feature';
+    lForm.AddStatusForTest(lStatus);
+    lForm.RepoActionsPopup(nil);
+    Assert.IsFalse(lForm.miRepoFixSubmoduleMain.Visible);
+    lStatus.UpstreamIsFallback := False;
+    lStatus.Branch := 'main';
 
     // Each guard is checked on a row that would otherwise be pullable, then one that would be pushable.
     for var lGuard := 0 to 2 do
@@ -3661,7 +3838,7 @@ begin
     Assert.AreEqual('Operation failed (0)', lForm.cboStatusFilter.Items[1]);
     Assert.AreEqual('Scan failed (0)', lForm.cboStatusFilter.Items[2]);
     Assert.AreEqual('Unrelated history (0)', lForm.cboStatusFilter.Items[3]);
-    Assert.AreEqual('Safe pull: clean and behind (0)', lForm.cboStatusFilter.Items[4]);
+    Assert.AreEqual('Safe pull: no local changes and behind (0)', lForm.cboStatusFilter.Items[4]);
     Assert.AreEqual('Behind, not ahead (0)', lForm.cboStatusFilter.Items[5]);
     Assert.AreEqual('Diverged (0)', lForm.cboStatusFilter.Items[6]);
     Assert.AreEqual('Ahead, not behind (0)', lForm.cboStatusFilter.Items[7]);
@@ -3703,7 +3880,7 @@ begin
     Assert.Contains(lHelpMemo.Text, 'Unrelated history');
     Assert.Contains(lHelpMemo.Text, 'no common ancestor');
     Assert.Contains(lHelpMemo.Text, 'Pull all');
-    Assert.Contains(lHelpMemo.Text, 'Safe pull: clean and behind');
+    Assert.Contains(lHelpMemo.Text, 'Safe pull: no local changes and behind');
     Assert.Contains(lHelpMemo.Text, 'Behind, not ahead');
     Assert.Contains(lHelpMemo.Text, 'includes dirty and detached repositories');
     Assert.Contains(lHelpMemo.Text, 'Diverged');

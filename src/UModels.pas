@@ -7,6 +7,9 @@ uses
 
 {$SCOPEDENUMS ON}
 
+const
+  cDetachedBranch = '(detached)';
+
 type
   TProgressMode = (pmIndeterminate, pmDeterminate);
 
@@ -36,6 +39,8 @@ type
     RepoRoot: string;
     LastAnalyzedUtc: string;
     IsCached: Boolean;
+    // UI-only: the previous observation is stale after a successful commit.
+    CommittedAnalyzing: Boolean;
     MatchedFolders: TArray<string>;
     Branch: string;
     IsSubmodule: Boolean;
@@ -87,7 +92,8 @@ implementation
 
 function TRepoStatus.NeedsRealign: Boolean;
 begin
-  Result := SubmoduleNeedsMainFastForward and not UnrelatedHistory and
+  Result := SubmoduleNeedsMainFastForward and not UnrelatedHistory and not CommittedAnalyzing and
+    (not UpstreamIsFallback or SameText(Branch, cDetachedBranch)) and
     not ((Ahead > 0) and (Behind = 0) and not UpstreamIsFallback and
       SameText(Upstream, SubmoduleMainRemoteRef));
 end;

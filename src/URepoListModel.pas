@@ -69,9 +69,6 @@ implementation
 uses
   AutoFree;
 
-const
-  cDetachedBranch = '(detached)';
-
 procedure TRepoListModel.ReconcileInventory(const aCommittedRoots: TArray<string>);
 var
   g: TGarbos;
@@ -427,7 +424,7 @@ var
   lDetached: Boolean;
 begin
   if (aItem.State <> TRepoListItemState.rlisReady) or aItem.Status.IsCached or
-    aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory then
+    aItem.Status.ScanFailed or aItem.Status.UnrelatedHistory or aItem.Status.CommittedAnalyzing then
     Exit(False);
   lDetached := SameText(aItem.Status.Branch, cDetachedBranch);
   case aAction of
